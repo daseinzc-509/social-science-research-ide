@@ -82,7 +82,9 @@ def test_metadata_evidence_bounds_remain_checked(count):
         })
 
 
-def test_only_docling_is_selected(monkeypatch):
+def test_only_docling_is_selected(monkeypatch, tmp_path):
+    # 隔离用户目录，避免本机已安装的真实托管 Docling 引擎干扰“未安装 Docling”断言
+    monkeypatch.setenv("SRA_HOME", str(tmp_path / "isolated-home"))
     monkeypatch.setenv("SRA_PDF_PARSER", "pymupdf")
     with pytest.raises(parser.DocumentParseError, match="removed"):
         parser.create_default_parser()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 
@@ -70,7 +71,7 @@ def download(output_dir: Path, *, formula: bool) -> None:
     baseline = _directory_bytes_fast(output_dir)
 
     def heartbeat() -> None:
-        while not stop.wait(5):
+        while not stop.wait(3.5):
             elapsed = int(time.monotonic() - started)
             mm, ss = divmod(elapsed, 60)
             current = _directory_bytes_fast(output_dir)
@@ -133,6 +134,14 @@ def verify(output_dir: Path, *, formula: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows 中文环境下受控子进程管道默认可能为 GBK，强制切 UTF-8 与父进程解码一致
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("download", "verify"))
     parser.add_argument("directory", type=Path)

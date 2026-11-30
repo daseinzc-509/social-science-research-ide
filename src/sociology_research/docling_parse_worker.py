@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .parser import DoclingDocumentParser, DocumentParseError
@@ -53,6 +54,14 @@ def run_parse(
 
 
 def main(argv: list[str] | None = None) -> int:
+    # 强制子进程管道采用 UTF-8 输出，防止 Windows 中文系统默认 GBK 导致进度日志乱码
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
     ap = argparse.ArgumentParser(description="SRA isolated Docling PDF parse worker")
     ap.add_argument("pdf_path", type=Path)
     ap.add_argument("paper_id")

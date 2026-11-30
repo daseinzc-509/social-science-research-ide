@@ -154,7 +154,8 @@ def test_install_managed_engine_respects_download_proxy_strips_api_keys_and_uses
     assert "https://pypi.tuna.tsinghua.edu.cn/simple" in invocations[2][0]
     assert "--index-strategy" in invocations[2][0] and "unsafe-best-match" in invocations[2][0]
     assert f"docling=={docling_engine.PINNED_DOCLING_VERSION}" in invocations[2][0]
-    assert "rapidocr" in invocations[2][0]
+    assert f"rapidocr=={docling_engine.PINNED_RAPIDOCR_VERSION}" in invocations[2][0]
+    assert "onnxruntime>=1.17,<2" in invocations[2][0]
     assert result["managed_python_exists"] is True
     assert result["managed_dir_exists"] is True
 
@@ -469,6 +470,8 @@ def test_desktop_model_center_and_storage_engine_ui_contracts():
         "CancelJobAsync",
         "ListJobsAsync",
         "TryReattachActiveDoclingJobAsync",
+        "MountDoclingJobPanelForKind",
+        "UpdateFooterVisibility",
     ):
         assert text in dialog
 
@@ -658,3 +661,191 @@ def test_engine_jobs_use_heavy_lane_emit_four_steps_and_release_lock_on_cancel(
     assert docling_engine._ENGINE_LOCK.acquire(blocking=False) is True
     docling_engine._ENGINE_LOCK.release()
     assert docling_engine.managed_engine_ready() is False
+
+
+def test_download_worker_preserves_utf8_chinese_and_strips_stage_prefix(tmp_path, monkeypatch):
+    """验证下载/验证子进程强制 UTF-8（Windows 下绝不出现 GBK 乱码）且剥离技术前缀 SRA stage:。"""
+    env = network_settings.download_environment(offline=False)
+    assert env.get("PYTHONUTF8") == "1"
+    assert env.get("PYTHONIOENCODING") == "utf-8"
+
+    probe_script = (
+        "print('SRA stage: 离线权重下载中（已用时 00:05，本次新增 163.8 MB / 目录共 163.8 MB）', flush=True); "
+        "print('SRA stage: OFFLINE_VERIFIED', flush=True)"
+    )
+    monkeypatch.setattr(
+        model_center_service,
+        "worker_command",
+        lambda action, *, directory, formula: [sys.executable, "-c", probe_script],
+    )
+    received: list[str] = []
+    model_center_service._run_worker("verify", directory=tmp_path, formula=False, progress=received.append)
+    assert len(received) == 1
+    assert "离线权重下载中（已用时 00:05，本次新增 163.8 MB / 目录共 163.8 MB）" == received[0]
+    assert "\ufffd" not in received[0]
+    assert not received[0].startswith("SRA stage:")
+
+
+def test_pinned_rapidocr_version_synchronized_across_engine_and_pyproject():
+    """防止 Docling 2.134.0 与 rapidocr>=3.10.0 ABI 断代再次回归。"""
+    pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    pinned_docling = f"docling=={docling_engine.PINNED_DOCLING_VERSION}"
+    pinned_rapidocr = f"rapidocr=={docling_engine.PINNED_RAPIDOCR_VERSION}"
+    assert pinned_docling in pyproject_text
+    assert pinned_rapidocr in pyproject_text
+    assert pinned_docling in docling_engine.CORE_ENGINE_PACKAGES
+    assert pinned_rapidocr in docling_engine.CORE_ENGINE_PACKAGES
+    assert "rapidocr" not in docling_engine.CORE_ENGINE_PACKAGES  # 禁止裸包漂移
+    assert "_parse_rapidocr_model_spec" in docling_engine._VERIFY_PROBE_SCRIPT
+    assert "RapidOcrOptions" in docling_engine._VERIFY_PROBE_SCRIPT
+    assert "onnxruntime" in docling_engine._VERIFY_PROBE_SCRIPT
+
+
+def test_real_docling_rapidocr_abi_compatibility_and_download_signature():
+    """在已安装 Docling 的真实环境中校验 RapidOCR ABI 符号与 download_models 关键字签名。"""
+    import inspect
+
+    if docling_engine.embedded_docling_version() is None:
+        pytest.skip("当前解释器未安装内置 Docling，跳过真实环境 ABI 校验")
+
+    from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
+    from docling.utils.model_downloader import _parse_rapidocr_model_spec, download_models
+    from rapidocr.utils.model_resolver import PP_OCRV6_LANGS
+
+    assert len(PP_OCRV6_LANGS) >= 20
+    spec = _parse_rapidocr_model_spec("onnxruntime:ch")
+    assert spec.backend == "onnxruntime" and spec.user_lang == "ch"
+    opts = PdfPipelineOptions()
+    opts.ocr_options = RapidOcrOptions(backend="onnxruntime", lang=["ch"], mode=OcrMode.FULL_PAGE)
+    assert opts.ocr_options.backend == "onnxruntime"
+
+    sig = inspect.signature(download_models)
+    for kw in (
+        "output_dir",
+        "force",
+        "progress",
+        "with_layout",
+        "with_tableformer",
+        "with_rapidocr",
+        "rapidocr_models",
+        "with_code_formula",
+        "with_picture_classifier",
+    ):
+        assert kw in sig.parameters, f"download_models 缺少预期参数 {kw}"
+
+
+def test_model_worker_failure_includes_sanitized_diagnostic_without_leaking_secrets(tmp_path, monkeypatch):
+    """验证步骤 2 失败时附带脱敏诊断摘要，且严格过滤含 URL/令牌/凭据的敏感行。"""
+    failing_script = (
+        "import sys; "
+        "print('Downloading https://huggingface.co/repo/file?token=LEAK-URL-999', flush=True); "
+        "print('Authorization: Bearer LEAK-BEARER-888', flush=True); "
+        "print('user:pass@proxy.local failed', flush=True); "
+        "print('ImportError: cannot import name PP_OCRV6_LANGS from rapidocr.utils.model_resolver', flush=True); "
+        "sys.exit(1)"
+    )
+    monkeypatch.setattr(
+        model_center_service,
+        "worker_command",
+        lambda action, *, directory, formula: [sys.executable, "-c", failing_script],
+    )
+    with pytest.raises(RuntimeError) as exc_info:
+        model_center_service._run_worker("download", directory=tmp_path, formula=False, progress=lambda _: None)
+
+    message = str(exc_info.value)
+    assert "诊断摘要" in message
+    assert "PP_OCRV6_LANGS" in message
+    assert "LEAK-URL-999" not in message
+    assert "LEAK-BEARER-888" not in message
+    assert "https://" not in message
+    assert "user:pass@" not in message
+
+
+def test_model_worker_cancellation_kills_child_and_releases_running_lock(isolated_home, tmp_path, monkeypatch):
+    """验证真实 JobService 取消步骤 2 模型下载后快速终止子进程并立即释放 _RUNNING 锁。"""
+    import time
+    from sociology_research.services.jobs import JobService
+
+    long_script = (
+        "import time\n"
+        "for i in range(40):\n"
+        "    print(f'SRA stage: 离线权重下载中（已用时 00:{i:02d}，本次新增 12.5 MB / 目录共 12.5 MB）', flush=True)\n"
+        "    time.sleep(0.2)\n"
+    )
+    monkeypatch.setattr(
+        model_center_service,
+        "worker_command",
+        lambda action, *, directory, formula: [sys.executable, "-c", long_script],
+    )
+
+    jobs = JobService()
+    job = jobs.create("docling-model-download")
+    jobs.start(
+        job,
+        lambda progress: model_center_service.download_and_verify(
+            formula=False, download=True, progress=progress
+        ),
+    )
+
+    # 等待子进程发出第一条中文心跳后立即发起取消
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        snap = jobs.get(job.id)
+        if snap and any("12.5 MB" in m for m in snap["messages"]):
+            break
+        time.sleep(0.05)
+
+    started_cancel = time.monotonic()
+    jobs.cancel(job.id)
+    while time.monotonic() < started_cancel + 5.0:
+        snap = jobs.get(job.id)
+        if snap and snap["status"] in {"cancelled", "done", "error"}:
+            break
+        time.sleep(0.05)
+
+    final_snap = jobs.get(job.id)
+    assert final_snap is not None
+    assert final_snap["status"] == "cancelled"
+    assert (time.monotonic() - started_cancel) < 4.0
+    assert not any(m.startswith("SRA stage:") for m in final_snap["messages"])
+    assert not any("\ufffd" in m for m in final_snap["messages"])
+    # 锁必须已经释放，允许立刻启动下一次任务
+    assert model_center_service._RUNNING.acquire(blocking=False) is True
+    model_center_service._RUNNING.release()
+
+
+def test_model_worker_verify_guard_and_directory_byte_counter(tmp_path, monkeypatch):
+    """验证 model_center_worker 离线校验守卫与目录字节统计算法。"""
+    from sociology_research import model_center_worker
+
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    with pytest.raises(RuntimeError, match="Offline verification"):
+        model_center_worker.verify(tmp_path, formula=False)
+
+    nested = tmp_path / "weights" / "nested"
+    nested.mkdir(parents=True)
+    (tmp_path / "weights" / "a.bin").write_bytes(b"a" * 1024)
+    (nested / "b.bin").write_bytes(b"b" * 2048)
+    assert model_center_worker._directory_bytes_fast(tmp_path / "weights") == 3072
+    assert model_center_worker._directory_bytes_fast(tmp_path / "nonexistent") == 0
+
+
+def test_model_worker_download_does_not_emit_duplicate_parent_heartbeat(tmp_path, monkeypatch):
+    """验证子进程正常输出中文 MB 心跳时，父进程不会抢发无 MB 的重复心跳行。"""
+    chatty_script = (
+        "import time; "
+        "print('SRA stage: 离线权重下载中（已用时 00:01，本次新增 5.0 MB / 目录共 5.0 MB）', flush=True); "
+        "time.sleep(0.2); "
+        "print('SRA stage: 离线权重下载完成，准备进入离线自检…', flush=True)"
+    )
+    monkeypatch.setattr(
+        model_center_service,
+        "worker_command",
+        lambda action, *, directory, formula: [sys.executable, "-c", chatty_script],
+    )
+    messages: list[str] = []
+    model_center_service._run_worker("download", directory=tmp_path, formula=False, progress=messages.append)
+    assert messages == [
+        "离线权重下载中（已用时 00:01，本次新增 5.0 MB / 目录共 5.0 MB）",
+        "离线权重下载完成，准备进入离线自检…",
+    ]

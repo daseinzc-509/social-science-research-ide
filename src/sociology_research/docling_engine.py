@@ -33,6 +33,9 @@ from .network_settings import download_environment
 from .user_storage import _atomic_bytes, user_config_dir, user_engine_dir, user_root
 
 PINNED_DOCLING_VERSION = "2.134.0"
+# docling 2.134.0 强依赖 rapidocr.utils.model_resolver.PP_OCRV6_LANGS；
+# rapidocr>=3.10.0 已移除该私有符号，因此必须精确锁定经过实测验证的版本。
+PINNED_RAPIDOCR_VERSION = "3.9.2"
 PYTORCH_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
 
 # 支持官方源与国内常用镜像；PyTorch CPU 轮子始终优先指向官方 CPU index 避免拉取 CUDA 巨包
@@ -57,8 +60,8 @@ MIRROR_PRESETS: dict[str, dict[str, str]] = {
 TORCH_CPU_PACKAGES: tuple[str, ...] = ("torch", "torchvision")
 CORE_ENGINE_PACKAGES: tuple[str, ...] = (
     f"docling=={PINNED_DOCLING_VERSION}",
-    "rapidocr",
-    "rapidocr-onnxruntime",
+    f"rapidocr=={PINNED_RAPIDOCR_VERSION}",
+    "onnxruntime>=1.17,<2",
     "pypdfium2",
     "pydantic>=2.7,<3",
 )
@@ -480,14 +483,20 @@ def _default_command_runner(
 
 _VERIFY_PROBE_SCRIPT = (
     "import importlib.metadata, json, pathlib, sys; "
-    "import torch, pypdfium2, rapidocr; "
+    "import torch, pypdfium2, rapidocr, onnxruntime; "
     "from docling.document_converter import DocumentConverter; "
-    "from docling.datamodel.pipeline_options import PdfPipelineOptions; "
+    "from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions, OcrMode, TableFormerMode; "
+    "from docling.utils.model_downloader import _parse_rapidocr_model_spec; "
     "manifest = pathlib.Path(rapidocr.__file__).resolve().parent / 'default_models.yaml'; "
     "assert manifest.is_file() and manifest.stat().st_size > 0, 'RapidOCR default_models.yaml missing'; "
+    "spec = _parse_rapidocr_model_spec('onnxruntime:ch'); "
+    "assert spec.backend == 'onnxruntime' and spec.user_lang, f'Invalid RapidOCR spec: {spec!r}'; "
+    "opts = PdfPipelineOptions(); "
+    "opts.ocr_options = RapidOcrOptions(backend='onnxruntime', lang=['ch'], mode=OcrMode.FULL_PAGE); "
     "assert int(torch.tensor([2, 3]).sum().item()) == 5, 'PyTorch CPU tensor check failed'; "
     "payload = {"
     "'docling_version': importlib.metadata.version('docling'), "
+    "'rapidocr_version': importlib.metadata.version('rapidocr'), "
     "'torch_version': getattr(torch, '__version__', ''), "
     "'python_version': sys.version.split()[0]"
     "}; "

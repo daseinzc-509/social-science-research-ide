@@ -172,6 +172,15 @@ def verify_rapidocr_model_manifest() -> None:
         )
     if manifest.stat().st_size == 0:
         raise RuntimeError(f"Frozen RapidOCR default_models.yaml is empty: {manifest}")
+    try:
+        from docling.utils.model_downloader import _parse_rapidocr_model_spec
+        spec = _parse_rapidocr_model_spec("onnxruntime:ch")
+        if spec.backend != "onnxruntime" or not spec.user_lang:
+            raise RuntimeError(f"Unexpected RapidOCR model spec: {spec!r}")
+    except Exception as exc:
+        raise RuntimeError(
+            f"Docling/RapidOCR compatibility check failed ({type(exc).__name__}): {exc}"
+        ) from exc
     print("RapidOCR configuration manifest OK (offline)", flush=True)
 
 

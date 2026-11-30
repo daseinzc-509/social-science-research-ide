@@ -111,4 +111,7 @@ def download_environment(base: dict[str, str] | None = None, *, offline: bool = 
         env.pop("HF_HUB_OFFLINE", None)
         env.pop("TRANSFORMERS_OFFLINE", None)
     env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    # 强制所有受控 Python 子进程在 Windows 中文环境下使用 UTF-8 管道输出，彻底杜绝 GBK/UTF-8 乱码
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env

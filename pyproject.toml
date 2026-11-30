@@ -12,6 +12,9 @@ dependencies = [
     "pydantic>=2.7,<3",
     # Match the native desktop Release workflow. PDF parsing is Docling-only.
     "docling==2.134.0",
+    # docling 2.134.0 依赖 rapidocr.utils.model_resolver.PP_OCRV6_LANGS；
+    # rapidocr>=3.10.0 移除了该私有符号，因此必须精确锁定兼容版本。
+    "rapidocr==3.9.2",
 ]
 
 [project.optional-dependencies]

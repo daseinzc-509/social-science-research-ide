@@ -83,8 +83,12 @@ public sealed class ModelCenterWindow : Window
     private readonly CheckBox _formulaEnabled = new() { Content = "启用本地公式识别（不调用付费 AI）" };
     private readonly CheckBox _visionEnabled = new() { Content = "允许按需分析单张图片（调用 Vision API 可能计费）" };
 
-    // Docling 内嵌可视化进度面板（空闲隐藏，运行/重开续接时自动展开）
+    // Docling 内嵌可视化进度面板（按任务类型就地挂载到步骤 1 或步骤 2 卡片内，空闲隐藏）
     private readonly Border _doclingJobPanel;
+    private readonly ContentControl _engineJobHost = new() { IsVisible = false };
+    private readonly ContentControl _modelJobHost = new() { IsVisible = false };
+    private readonly TabControl _tabs;
+    private readonly Border _footer;
     private readonly TextBlock _jobTitleText = new()
     {
         FontSize = 13,
@@ -553,7 +557,7 @@ public sealed class ModelCenterWindow : Window
                 _verifyEngineButton,
                 _uninstallEngineButton,
                 Action("刷新状态", () => _ = RunAsync(LoadAsync), "ghost")),
-            _doclingJobPanel);
+            _engineJobHost);
 
         var doclingStateBox = new Border
         {
@@ -579,7 +583,8 @@ public sealed class ModelCenterWindow : Window
                 _downloadModelsButton,
                 _verifyModelsButton,
                 Action("保存本地模型使用模式", () => _ = RunAsync(SetModelModeAsync), "secondary"),
-                Action("刷新状态", () => _ = RunAsync(LoadAsync), "ghost")));
+                Action("刷新状态", () => _ = RunAsync(LoadAsync), "ghost")),
+            _modelJobHost);
 
         var enhancementsCard = Card(
             "card",
@@ -604,7 +609,7 @@ public sealed class ModelCenterWindow : Window
         });
         header.Children.Add(Hint("一个入口管理三类 AI 任务、网络代理与 Docling；配置同步到 SRA 原有加密存储，不生成第二份生效设置。"));
 
-        var tabs = new TabControl
+        _tabs = new TabControl
         {
             Classes = { "paper-tabs" },
             ItemsSource = new[]
@@ -615,17 +620,18 @@ public sealed class ModelCenterWindow : Window
             },
             SelectedIndex = Math.Clamp(initialTabIndex, 0, 2),
         };
+        _tabs.SelectionChanged += (_, _) => UpdateFooterVisibility();
 
         var tabsSurface = new Border
         {
             Padding = new Thickness(12, 4, 8, 8),
             ClipToBounds = true,
-            Child = tabs,
+            Child = _tabs,
         };
         tabsSurface.Classes.Add("workspace-surface");
 
         _status.Text = "正在加载配置…";
-        var footer = new Border
+        _footer = new Border
         {
             Margin = new Thickness(0, 12, 0, 0),
             Padding = new Thickness(16, 11),
@@ -639,15 +645,15 @@ public sealed class ModelCenterWindow : Window
                 },
             },
         };
-        footer.Classes.Add("soft-card");
+        _footer.Classes.Add("soft-card");
 
         var shell = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(24, 20, 24, 20) };
         Grid.SetRow(header, 0);
         Grid.SetRow(tabsSurface, 1);
-        Grid.SetRow(footer, 2);
+        Grid.SetRow(_footer, 2);
         shell.Children.Add(header);
         shell.Children.Add(tabsSurface);
-        shell.Children.Add(footer);
+        shell.Children.Add(_footer);
         Content = shell;
 
         Opened += async (_, _) => await RunAsync(LoadAsync);
@@ -1151,11 +1157,41 @@ public sealed class ModelCenterWindow : Window
         _jobBadgeText.Text = text;
     }
 
+    private void MountDoclingJobPanelForKind(string kind)
+    {
+        var isModelJob = kind is "docling-model-download" or "docling-model-verify";
+        var target = isModelJob ? _modelJobHost : _engineJobHost;
+        var other = isModelJob ? _engineJobHost : _modelJobHost;
+        if (other.Content is not null)
+        {
+            other.Content = null;
+        }
+        other.IsVisible = false;
+        if (!ReferenceEquals(target.Content, _doclingJobPanel))
+        {
+            target.Content = _doclingJobPanel;
+        }
+        target.IsVisible = true;
+    }
+
+    private void UpdateFooterVisibility()
+    {
+        if (_footer is null || _tabs is null || _doclingJobPanel is null)
+        {
+            return;
+        }
+        // 在「Docling / 增强」页且进度面板展开时隐藏底部重复状态框，避免上下窗口重复显示同一行日志
+        var showingInlineDoclingPanel = _tabs.SelectedIndex == 2 && _doclingJobPanel.IsVisible;
+        _footer.IsVisible = !showingInlineDoclingPanel;
+    }
+
     private void RenderDoclingJobSnapshot(JobSnapshot snapshot)
     {
         var isEngineInstall = snapshot.Kind == "docling-engine-install";
         _stepPillsPanel.IsVisible = isEngineInstall;
+        MountDoclingJobPanelForKind(snapshot.Kind);
         _doclingJobPanel.IsVisible = true;
+        UpdateFooterVisibility();
 
         if (_activeJobStartedAt is null &&
             DateTimeOffset.TryParse(snapshot.StartedAt ?? snapshot.CreatedAt, out var parsedStart))
@@ -1383,7 +1419,13 @@ public sealed class ModelCenterWindow : Window
         }
     }
 
-    private void DismissJobPanel() => _doclingJobPanel.IsVisible = false;
+    private void DismissJobPanel()
+    {
+        _doclingJobPanel.IsVisible = false;
+        _engineJobHost.IsVisible = false;
+        _modelJobHost.IsVisible = false;
+        UpdateFooterVisibility();
+    }
 
     private async Task CancelActiveDoclingJobAsync()
     {
