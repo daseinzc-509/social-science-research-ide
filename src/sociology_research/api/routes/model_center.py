@@ -53,6 +53,14 @@ class ProfileActivation(BaseModel):
     profile_id: str
 
 
+class DiscoverModelsRequest(BaseModel):
+    """临时只读探测服务商可用模型列表，绝不落盘或回显 API Key。"""
+    model_config = ConfigDict(extra="forbid")
+    base_url: str
+    api_key: str | None = None
+    profile_id: str | None = None
+
+
 class ManagedModeUpdate(BaseModel):
     enabled: bool
 
@@ -161,6 +169,16 @@ def activate(body: ProfileActivation) -> dict[str, Any]:
 @router.get("/profiles/{profile_id}/models")
 def list_provider_models(profile_id: str) -> ProviderModelsResponse:
     return _DEFAULT_SERVICE.list_provider_models(profile_id)  # type: ignore[return-value]
+
+
+@router.post("/discover-models")
+def discover_provider_models(body: DiscoverModelsRequest) -> ProviderModelsResponse:
+    """免保存临时探测服务商模型列表（绝不持久化或回显传入的 API Key）。"""
+    return _DEFAULT_SERVICE.discover_provider_models(
+        base_url=body.base_url,
+        api_key=body.api_key,
+        profile_id=body.profile_id,
+    )  # type: ignore[return-value]
 
 
 @router.post("/test/{profile_id}")

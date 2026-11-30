@@ -6,6 +6,7 @@ PyInstaller runtime hook, before the bundled desktop server entrypoint runs.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 
@@ -31,18 +32,60 @@ def _minimal_pdf() -> bytes:
     return bytes(pdf)
 
 
+def _directory_bytes_fast(root: Path) -> int:
+    """轻量统计下载目录当前已写入字节数，容忍并发写入中的临时文件。"""
+    if not root.exists():
+        return 0
+    total = 0
+    visited = 0
+    stack = [root]
+    while stack and visited < 4000:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited >= 4000:
+                        break
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 def download(output_dir: Path, *, formula: bool) -> None:
     from docling.utils.model_downloader import download_models
     import threading
     import time
-    print("SRA stage: downloading layout, table, RapidOCR and optional formula models", flush=True)
+
+    print("SRA stage: 正在下载布局分析、表格结构、RapidOCR" + (" 与公式" if formula else "") + "离线模型权重…", flush=True)
     stop = threading.Event()
     started = time.monotonic()
+    baseline = _directory_bytes_fast(output_dir)
 
     def heartbeat() -> None:
-        while not stop.wait(30):
+        while not stop.wait(5):
             elapsed = int(time.monotonic() - started)
-            print(f"SRA stage: model download is active ({elapsed}s elapsed)", flush=True)
+            mm, ss = divmod(elapsed, 60)
+            current = _directory_bytes_fast(output_dir)
+            delta_mb = max(0, current - baseline) / (1024 * 1024)
+            total_mb = current / (1024 * 1024)
+            if delta_mb >= 0.1:
+                print(
+                    f"SRA stage: 离线权重下载中（已用时 {mm:02d}:{ss:02d}，本次新增 {delta_mb:.1f} MB / 目录共 {total_mb:.1f} MB）",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"SRA stage: 离线权重下载中（已用时 {mm:02d}:{ss:02d}，目录共 {total_mb:.1f} MB，等待远端响应…）",
+                    flush=True,
+                )
 
     monitor = threading.Thread(target=heartbeat, daemon=True)
     monitor.start()
@@ -56,7 +99,7 @@ def download(output_dir: Path, *, formula: bool) -> None:
     finally:
         stop.set()
         monitor.join(timeout=1)
-    print("SRA stage: model download finished", flush=True)
+    print("SRA stage: 离线权重下载完成，准备进入离线自检…", flush=True)
 
 
 def verify(output_dir: Path, *, formula: bool) -> None:

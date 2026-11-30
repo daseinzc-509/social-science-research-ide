@@ -891,6 +891,26 @@ public sealed class SraApiClient : IDisposable
         GetJsonAsync<JsonElement>(
             $"api/v1/settings/model-center/profiles/{Uri.EscapeDataString(id)}/models", cancellationToken);
 
+    /// <summary>免保存临时探测服务商可用模型列表（密钥仅用于本次只读查询，绝不落盘或回显）。</summary>
+    public async Task<JsonElement> DiscoverProviderModelsAsync(
+        string baseUrl,
+        string? apiKey = null,
+        string? profileId = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsJsonAsync(
+            "api/v1/settings/model-center/discover-models",
+            new
+            {
+                base_url = baseUrl,
+                api_key = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
+                profile_id = string.IsNullOrWhiteSpace(profileId) ? null : profileId,
+            },
+            _jsonOptions,
+            cancellationToken);
+        return await ReadJsonAsync<JsonElement>(response, cancellationToken);
+    }
+
     public async Task<JsonElement> TestNamedModelProfileAsync(string id, CancellationToken cancellationToken = default)
     {
         using var response = await _http.PostAsync(

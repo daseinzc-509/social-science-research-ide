@@ -205,6 +205,12 @@ def test_single_ui_no_duplicate_credential_editor_and_feature_switches_routed():
     assert '"SRA_VISION_API_KEY"' not in route.split('def update_enhancements(body: EnhancementUpdate):')[1].split('@router.', 1)[0]
     assert "保存并应用到选定阶段" in dialog
     assert "StageDescription" in dialog and "effective_connections" in route
+    # 模型配置中心免保存探测与隐藏空白下拉框 UX 契约
+    assert "DiscoverProviderModelsAsync" in dialog and "DiscoverProviderModelsAsync" in client
+    assert '"/discover-models"' in route
+    assert "Lite + Pro（同时应用）" in dialog
+    assert "IsVisible = false" in dialog
+    assert "ProviderPresets" in dialog
 
 
 def test_saved_preference_switch_only_changes_two_flags(isolated):

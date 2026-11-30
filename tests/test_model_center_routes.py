@@ -168,3 +168,82 @@ def test_managed_mode_requires_verification_and_download_uses_jobs(client):
     assert result.status_code == 202
     assert result.json() == {"job_id": "fake-download-job"}
     assert http.put(PREFIX + "/models/mode", json={"enabled": False}).status_code == 200
+
+
+def test_discover_provider_models_without_saving_and_never_persists_or_leaks_secret(client, monkeypatch):
+    from sociology_research.llm_client import OpenAICompatibleClient
+
+    http, profile_keys, live_secrets = client
+    seen_calls: list[tuple[str, str]] = []
+    temp_secret = "EPHEMERAL-KEY-NEVER-SAVE-999"
+
+    def fake_list_model_ids(self):
+        seen_calls.append((self._base_url, self._api_key))
+        if self._base_url.endswith("/fail-leak"):
+            raise ValueError(f"upstream rejected token {self._api_key}")
+        return ["doubao-seed-2.1-lite", "kimi-k2"]
+
+    monkeypatch.setattr(OpenAICompatibleClient, "list_model_ids", fake_list_model_ids)
+
+    # 1. 免保存直接探测：成功返回模型列表，绝不落盘也不回显密钥
+    resp = http.post(PREFIX + "/discover-models", json={
+        "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3/",
+        "api_key": temp_secret,
+    })
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"models": ["doubao-seed-2.1-lite", "kimi-k2"]}
+    assert temp_secret not in resp.text
+    assert profile_keys == {}
+    assert live_secrets == {}
+    assert seen_calls[-1] == ("https://ark.cn-beijing.volces.com/api/plan/v3", temp_secret)
+
+    # 2. 远端服务商既不填 key 也不给 profile_id -> HTTP 400
+    missing_key = http.post(PREFIX + "/discover-models", json={
+        "base_url": "https://api.deepseek.com/v1",
+    })
+    assert missing_key.status_code == 400
+
+    # 3. 本地 Ollama 回环地址允许免填 API Key 直接探测
+    ollama = http.post(PREFIX + "/discover-models", json={
+        "base_url": "http://127.0.0.1:11434/v1",
+    })
+    assert ollama.status_code == 200, ollama.text
+    assert ollama.json()["models"] == ["doubao-seed-2.1-lite", "kimi-k2"]
+
+    # 4. 非法 URL（含凭据 / 尾随 /chat/completions）被阻断
+    for bad_url in (
+        "https://user:pass@api.example.com/v1",
+        "https://api.example.com/v1/chat/completions",
+        "ftp://api.example.com/v1",
+    ):
+        bad = http.post(PREFIX + "/discover-models", json={
+            "base_url": bad_url,
+            "api_key": temp_secret,
+        })
+        assert bad.status_code == 400
+
+    # 5. 上游错误信息意外包含密钥时必须自动脱敏
+    leaked = http.post(PREFIX + "/discover-models", json={
+        "base_url": "https://api.example.com/fail-leak",
+        "api_key": temp_secret,
+    })
+    assert leaked.status_code == 400
+    assert temp_secret not in leaked.text
+    assert "***" in leaked.text
+
+    # 6. 已保存配置可通过 profile_id 复用加密密钥（无需再次明文输入）
+    saved = http.post(PREFIX + "/profiles", json={
+        "name": "Saved Ark",
+        "model": "doubao-seed-2.1-lite",
+        "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "api_key": "STORED-SECRET-456",
+    })
+    assert saved.status_code == 200
+    pid = saved.json()["id"]
+    reused = http.post(PREFIX + "/discover-models", json={
+        "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "profile_id": pid,
+    })
+    assert reused.status_code == 200, reused.text
+    assert "STORED-SECRET-456" not in reused.text
+    assert seen_calls[-1] == ("https://ark.cn-beijing.volces.com/api/plan/v3", "STORED-SECRET-456")

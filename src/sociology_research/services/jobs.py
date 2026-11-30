@@ -29,6 +29,8 @@ HEAVY_JOB_KINDS = frozenset({
     "reparse",
     "docling-model-download",
     "docling-model-verify",
+    "docling-engine-install",
+    "docling-engine-verify",
 })
 ANALYSIS_JOB_KINDS = frozenset({"analyze", "batch-analysis"})
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..config import Settings, save_local_environment
 from ..docling_engine import (
@@ -28,6 +29,7 @@ from ..model_profiles import (
     profile_connection,
     remove_profile,
     save_profile,
+    validate_base_url,
 )
 from ..model_runtime import set_managed_models_enabled, state_report
 from ..network_settings import read_network_settings, save_network_settings
@@ -94,6 +96,44 @@ class ModelCenterService:
         key, base_url, _ = profile_connection(profile_id)
         client = OpenAICompatibleClient(api_key=key, base_url=base_url, timeout_seconds=30)
         return {"models": client.list_model_ids()}
+
+    @staticmethod
+    def discover_provider_models(
+        *,
+        base_url: str,
+        api_key: str | None = None,
+        profile_id: str | None = None,
+    ) -> dict[str, list[str]]:
+        """临时只读探测服务商模型列表，支持免保存传入明文 Key 或复用已保存配置密钥。
+
+        严格约束：绝不把传入的 api_key 写入磁盘、注册表、环境变量或错误回显。
+        """
+        clean_url = validate_base_url(base_url)
+        candidate_key = str(api_key or "").strip()
+        if any(ch in candidate_key for ch in "\r\n\x00"):
+            raise ValueError("API Key 包含非法控制字符。")
+
+        effective_key = candidate_key
+        if not effective_key and profile_id and str(profile_id).strip():
+            saved_key, _, _ = profile_connection(str(profile_id).strip())
+            effective_key = saved_key
+        if not effective_key:
+            host = (urlsplit(clean_url).hostname or "").lower()
+            if host in {"127.0.0.1", "localhost", "::1"}:
+                effective_key = "local-ollama"
+            else:
+                raise ValueError("请先填写 API Key（或选择一个已保存密钥的配置）后再读取模型列表。")
+
+        client = OpenAICompatibleClient(api_key=effective_key, base_url=clean_url, timeout_seconds=30)
+        try:
+            models = client.list_model_ids()
+        except Exception as exc:
+            message = str(exc)
+            if effective_key and effective_key in message:
+                message = message.replace(effective_key, "***")
+                raise type(exc)(message) from None
+            raise
+        return {"models": models}
 
     @staticmethod
     def test_connection(profile_id: str) -> dict[str, Any]:

@@ -443,14 +443,21 @@ def test_desktop_model_center_and_storage_engine_ui_contracts():
     ):
         assert symbol in client
 
-    # 模型配置中心展示独立引擎卡片并保留既有契约按钮
+    # 模型配置中心展示独立引擎卡片、可视化进度面板、取消与重开续接契约
     for text in (
         "本地 PDF 解析引擎（CPU-only Docling）",
+        "步骤 1",
+        "步骤 2",
         "一键安装 / 更新 Docling 引擎（CPU 版）",
         "验证本地引擎",
         "清理独立引擎",
         "清华大学 PyPI 镜像",
         "StartInstallDoclingEngineAsync",
+        "ProgressBar",
+        "取消当前任务",
+        "CancelJobAsync",
+        "ListJobsAsync",
+        "TryReattachActiveDoclingJobAsync",
     ):
         assert text in dialog
 
@@ -555,3 +562,88 @@ def test_slim_release_pipeline_size_audit_and_v030_changelog_contracts(tmp_path)
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     match = re.search(r"(?ms)^## \[v0\.3\.0\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog)
     assert match is not None and len(match.group(1).strip()) > 120
+
+
+def test_default_command_runner_emits_byte_heartbeats_and_cancels_quickly(tmp_path):
+    """验证非阻塞子进程执行器能够定期输出增量字节心跳并在取消信号到达后快速终止子进程。"""
+    import time
+    from sociology_research.services.jobs import JobCancelled
+
+    watch_dir = tmp_path / "watch"
+    watch_dir.mkdir()
+    script = (
+        "import pathlib, sys, time; "
+        "target = pathlib.Path(sys.argv[1]) / 'chunk.bin'; "
+        "target.write_bytes(b'x' * (300 * 1024)); "
+        "time.sleep(15)"
+    )
+
+    seen_messages: list[str] = []
+
+    def cancel_after_heartbeat(msg: str) -> None:
+        seen_messages.append(msg)
+        if "已写入" in msg:
+            raise JobCancelled("User cancelled engine install test")
+
+    started = time.monotonic()
+    with pytest.raises(JobCancelled):
+        docling_engine._default_command_runner(
+            [sys.executable, "-c", script, str(watch_dir)],
+            env=os.environ.copy(),
+            progress=cancel_after_heartbeat,
+            stage_label="安装 PyTorch CPU 运行时",
+            watch_dirs=(watch_dir,),
+            heartbeat_seconds=0.12,
+        )
+    elapsed = time.monotonic() - started
+    assert elapsed < 4.0, f"取消子进程耗时过长：{elapsed:.2f}s"
+    assert any("安装 PyTorch CPU 运行时" in m and "已用时" in m and "MB" in m for m in seen_messages)
+
+
+def test_engine_jobs_use_heavy_lane_emit_four_steps_and_release_lock_on_cancel(
+    isolated_home, tmp_path, monkeypatch
+):
+    """验证引擎任务归入 heavy 单并发车道、输出 [1/4]~[4/4] 标签，且中途取消必释放互斥锁。"""
+    from sociology_research.services.jobs import HEAVY_JOB_KINDS, JobCancelled, JobService
+
+    assert "docling-engine-install" in HEAVY_JOB_KINDS
+    assert "docling-engine-verify" in HEAVY_JOB_KINDS
+    assert JobService.lane_for_kind("docling-engine-install") == "heavy"
+    assert JobService.lane_for_kind("docling-engine-verify") == "heavy"
+
+    monkeypatch.setattr(docling_engine, "embedded_docling_version", lambda: None)
+    fake_uv = tmp_path / ("uv.exe" if sys.platform == "win32" else "uv")
+    fake_uv.write_bytes(b"stub-uv")
+    monkeypatch.setenv("SRA_UV_PATH", str(fake_uv))
+
+    # 1. 完整安装流程输出全部 [1/4] ~ [4/4] 进度标记
+    progress_log: list[str] = []
+
+    def ok_runner(args, *, env, progress, stage_label):
+        if progress:
+            progress(f"{stage_label}: ok")
+        if stage_label == "创建虚拟环境":
+            py_exe = docling_engine.engine_python_executable()
+            py_exe.parent.mkdir(parents=True, exist_ok=True)
+            py_exe.write_bytes(b"fake-python")
+            return 0, []
+        if stage_label == "引擎自检":
+            payload = {"docling_version": "2.134.0", "torch_version": "2.6.0+cpu", "python_version": "3.12.9"}
+            return 0, ["SRA_ENGINE_PROBE_JSON:" + json.dumps(payload)]
+        return 0, []
+
+    docling_engine.install_managed_engine(progress=progress_log.append, runner=ok_runner)
+    for tag in ("[1/4]", "[2/4]", "[3/4]", "[4/4]"):
+        assert any(tag in msg for msg in progress_log), f"缺少阶段标记 {tag}: {progress_log}"
+
+    # 2. 中途取消必须立即释放 _ENGINE_LOCK 且不能留下 verified=True
+    def cancelling_runner(args, *, env, progress, stage_label):
+        if stage_label == "安装 PyTorch CPU 运行时":
+            raise JobCancelled("cancelled mid-download")
+        return 0, []
+
+    with pytest.raises(JobCancelled):
+        docling_engine.install_managed_engine(runner=cancelling_runner)
+    assert docling_engine._ENGINE_LOCK.acquire(blocking=False) is True
+    docling_engine._ENGINE_LOCK.release()
+    assert docling_engine.managed_engine_ready() is False

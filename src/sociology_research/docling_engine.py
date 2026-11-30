@@ -12,14 +12,17 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import importlib.util
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -264,6 +267,83 @@ def _emit(progress: Callable[[str], None] | None, message: str) -> None:
         progress(message)
 
 
+def _step_progress(
+    progress: Callable[[str], None] | None,
+    step_index: int,
+    total_steps: int,
+) -> Callable[[str], None] | None:
+    """为安装阶段的所有进度与心跳消息统一附加 `[i/N]` 前缀，同时保持 stage_label 兼容。"""
+    if progress is None:
+        return None
+    prefix = f"[{step_index}/{total_steps}] "
+
+    def emit(message: str) -> None:
+        text = str(message or "").strip()
+        if not text:
+            return
+        if text.startswith("[") and "/" in text[:6]:
+            progress(text)
+        else:
+            progress(prefix + text)
+
+    return emit
+
+
+def _format_elapsed(seconds: float) -> str:
+    total = max(0, int(seconds))
+    minutes, secs = divmod(total, 60)
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def _directory_bytes_fast(paths: tuple[Path, ...]) -> int:
+    """轻量统计缓存/虚拟环境目录已写入总字节数（容忍并发临时文件，设遍历上限防卡顿）。"""
+    total = 0
+    visited = 0
+    deadline = time.monotonic() + 0.35
+    seen: set[Path] = set()
+    for root in paths:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            resolved = root
+        if resolved in seen or not resolved.exists():
+            continue
+        seen.add(resolved)
+        stack = [resolved]
+        while stack and visited < 5000 and time.monotonic() < deadline:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        visited += 1
+                        if visited >= 5000:
+                            break
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return total
+
+
+def _is_safe_log_line(line: str) -> bool:
+    """过滤可能包含凭据、签名令牌或原始下载链接的输出行。"""
+    if not line or line.startswith("SRA_ENGINE_PROBE_JSON:"):
+        return False
+    return "http://" not in line and "https://" not in line and "@" not in line
+
+
+def _safe_diagnostic_tail(lines: list[str], *, limit: int = 2) -> str:
+    safe = [line.strip()[:140] for line in lines if _is_safe_log_line(line.strip())]
+    if not safe:
+        return ""
+    return " 诊断摘要：" + " | ".join(safe[-limit:])
+
+
 def _engine_install_env(*, offline: bool = False) -> dict[str, str]:
     """构造隔离的引擎安装/自检环境：继承下载代理、剥离 API Key、收敛缓存目录。"""
     env = download_environment(offline=offline)
@@ -283,9 +363,16 @@ def _default_command_runner(
     env: dict[str, str],
     progress: Callable[[str], None] | None,
     stage_label: str,
+    watch_dirs: tuple[Path, ...] = (),
+    heartbeat_seconds: float = 3.5,
 ) -> tuple[int, list[str]]:
-    """无 shell 执行子进程，转发精简进度并在取消/异常时终止子进程。"""
+    """无 shell 执行子进程，支持非阻塞进度转发、增量字节心跳与秒级取消终止。"""
     captured: list[str] = []
+    interval = max(0.05, float(heartbeat_seconds))
+    baseline_bytes = _directory_bytes_fast(watch_dirs) if watch_dirs else 0
+    started = time.monotonic()
+    last_emit = started
+
     with subprocess.Popen(
         args,
         env=env,
@@ -296,18 +383,60 @@ def _default_command_runner(
         errors="replace",
     ) as child:
         assert child.stdout is not None
+        line_queue: queue.Queue[str | None] = queue.Queue()
+
+        def _pump_stdout() -> None:
+            try:
+                assert child.stdout is not None
+                for raw_line in child.stdout:
+                    line_queue.put(raw_line)
+            except Exception:
+                pass
+            finally:
+                line_queue.put(None)
+
+        reader = threading.Thread(target=_pump_stdout, daemon=True)
+        reader.start()
+
         try:
-            for raw_line in child.stdout:
+            eof = False
+            while not eof:
+                wait_slice = min(0.5, interval)
+                try:
+                    raw_line = line_queue.get(timeout=wait_slice)
+                except queue.Empty:
+                    now = time.monotonic()
+                    if now - last_emit >= interval:
+                        elapsed = _format_elapsed(now - started)
+                        if watch_dirs:
+                            current_bytes = _directory_bytes_fast(watch_dirs)
+                            delta_mb = max(0, current_bytes - baseline_bytes) / (1024 * 1024)
+                            if delta_mb >= 0.1:
+                                _emit(
+                                    progress,
+                                    f"{stage_label}：进行中（已用时 {elapsed}，已写入 {delta_mb:.1f} MB）",
+                                )
+                            else:
+                                _emit(
+                                    progress,
+                                    f"{stage_label}：进行中（已用时 {elapsed}，正在解析依赖或等待网络响应…）",
+                                )
+                        else:
+                            _emit(progress, f"{stage_label}：进行中（已用时 {elapsed}）")
+                        last_emit = time.monotonic()
+                    continue
+
+                if raw_line is None:
+                    eof = True
+                    continue
+
                 line = raw_line.strip()
                 if not line:
                     continue
                 captured.append(line[:240])
                 if len(captured) > 40:
                     captured.pop(0)
-                if line.startswith("SRA_ENGINE_PROBE_JSON:"):
-                    continue
-                # 仅转发安全的摘要阶段信息，不外泄含查询参数/认证信息的原始链接
-                if "http://" in line or "https://" in line or "@" in line:
+                if not _is_safe_log_line(line):
                     continue
                 if any(
                     token in line
@@ -320,9 +449,14 @@ def _default_command_runner(
                         "Using CPython",
                         "Collecting ",
                         "Successfully installed",
+                        "Audited ",
+                        "Uninstalled ",
+                        "Building ",
+                        "Built ",
                     )
                 ):
                     _emit(progress, f"{stage_label}: {line[:150]}")
+                    last_emit = time.monotonic()
             code = child.wait()
         except BaseException:
             if child.poll() is None:
@@ -332,7 +466,13 @@ def _default_command_runner(
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait(timeout=3)
+            try:
+                child.stdout.close()
+            except OSError:
+                pass
             raise
+        finally:
+            reader.join(timeout=1.0)
     return code, captured
 
 
@@ -386,6 +526,7 @@ def verify_managed_engine(
     if code != 0:
         raise RuntimeError(
             f"本地 Docling 引擎自检失败（退出码 {code}）。请重新安装引擎或检查磁盘空间与网络代理。"
+            + _safe_diagnostic_tail(lines)
         )
     probe = _extract_probe_payload(lines)
     docling_ver = probe.get("docling_version", "").strip()
@@ -426,7 +567,6 @@ def install_managed_engine(
     if not _ENGINE_LOCK.acquire(blocking=False):
         raise RuntimeError("已有本地 Docling 引擎安装或清理任务正在运行，请稍候。")
     try:
-        run = runner or _default_command_runner
         env = _engine_install_env(offline=False)
         preset_cfg = MIRROR_PRESETS[preset]
         pypi_index = custom_index or preset_cfg["pypi_index"]
@@ -436,8 +576,16 @@ def install_managed_engine(
         venv_dir = engine_venv_dir()
         py_exe = engine_python_executable(venv_dir)
         root_dir.mkdir(parents=True, exist_ok=True)
-        Path(env["UV_CACHE_DIR"]).mkdir(parents=True, exist_ok=True)
-        Path(env["PIP_CACHE_DIR"]).mkdir(parents=True, exist_ok=True)
+        uv_cache_dir = Path(env["UV_CACHE_DIR"])
+        pip_cache_dir = Path(env["PIP_CACHE_DIR"])
+        uv_cache_dir.mkdir(parents=True, exist_ok=True)
+        pip_cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # 仅在走内置执行器时绑定目录字节监控，完全保持外部/测试自定义 runner 的 4 参签名兼容
+        run = runner or functools.partial(
+            _default_command_runner,
+            watch_dirs=(uv_cache_dir, pip_cache_dir, venv_dir),
+        )
 
         # 安装开始前先清除旧 verified 标记，防止中途失败留下假就绪状态
         previous = read_engine_state()
@@ -446,7 +594,7 @@ def install_managed_engine(
 
         uv_exe = find_uv_executable()
         if uv_exe is not None:
-            _emit(progress, f"正在使用 uv 创建独立 Python 3.12 解析环境（源：{preset_cfg['label']}）…")
+            _emit(progress, f"[1/4] 正在使用 uv 创建独立 Python 3.12 解析环境（源：{preset_cfg['label']}）…")
             steps = [
                 (
                     "创建虚拟环境",
@@ -482,7 +630,7 @@ def install_managed_engine(
                 ),
             ]
         elif not getattr(sys, "frozen", False):
-            _emit(progress, f"未检测到 uv，改用本地 Python venv + pip 安装（源：{preset_cfg['label']}）…")
+            _emit(progress, f"[1/4] 未检测到 uv，改用本地 Python venv + pip 安装（源：{preset_cfg['label']}）…")
             steps = [
                 (
                     "创建虚拟环境",
@@ -523,13 +671,15 @@ def install_managed_engine(
                 "请重新安装最新版 SRA Desktop，或先安装 uv 后重试。"
             )
 
-        for label, command in steps:
-            _emit(progress, f"引擎安装阶段：{label}…")
-            code, _lines = run(command, env=env, progress=progress, stage_label=label)
+        for idx, (label, command) in enumerate(steps, start=1):
+            step_cb = _step_progress(progress, idx, 4)
+            _emit(step_cb, f"{label}：开始执行…")
+            code, lines = run(command, env=env, progress=step_cb, stage_label=label)
             if code != 0:
                 raise RuntimeError(
-                    f"本地 Docling 引擎在「{label}」阶段失败（退出码 {code}）。"
+                    f"本地 Docling 引擎在「[{idx}/4] {label}」阶段失败（退出码 {code}）。"
                     "请检查「网络代理」设置或切换国内镜像后重试。"
+                    + _safe_diagnostic_tail(lines)
                 )
 
         now = datetime.now(timezone.utc).isoformat()
@@ -542,7 +692,10 @@ def install_managed_engine(
                 "python_executable": str(py_exe.resolve()),
             }
         )
-        return verify_managed_engine(progress=progress, runner=runner)
+        return verify_managed_engine(
+            progress=_step_progress(progress, 4, 4),
+            runner=runner,
+        )
     finally:
         _ENGINE_LOCK.release()
 

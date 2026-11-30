@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -52,13 +54,45 @@ def _run_worker(action: str, *, directory: Path, formula: bool, progress: Callab
                           text=True, encoding="utf-8", errors="replace") as child:
         safe_steps: list[str] = []
         assert child.stdout is not None
+        line_queue: queue.Queue[str | None] = queue.Queue()
+
+        def _pump() -> None:
+            try:
+                assert child.stdout is not None
+                for raw in child.stdout:
+                    line_queue.put(raw)
+            except Exception:
+                pass
+            finally:
+                line_queue.put(None)
+
+        reader = threading.Thread(target=_pump, daemon=True)
+        reader.start()
+        started = time.monotonic()
+        last_check = started
         try:
-            for line in child.stdout:
+            eof = False
+            while not eof:
+                try:
+                    line = line_queue.get(timeout=0.5)
+                except queue.Empty:
+                    now = time.monotonic()
+                    if now - last_check >= 4.0:
+                        elapsed = int(now - started)
+                        mm, ss = divmod(elapsed, 60)
+                        label = "离线模型验证" if action == "verify" else "离线权重下载"
+                        progress(f"SRA stage: {label}进行中（已用时 {mm:02d}:{ss:02d}）…")
+                        last_check = time.monotonic()
+                    continue
+                if line is None:
+                    eof = True
+                    continue
                 # Never forward raw third-party errors/URLs (could contain signed URLs or tokens).
                 if line.startswith("SRA stage:"):
                     step = line.strip()[:180]
                     safe_steps.append(step)
                     progress(step)
+                    last_check = time.monotonic()
             code = child.wait()
         except BaseException:
             # 任务被取消或出现异常中断时，主动终止子进程避免残留下载/验证孤儿进程
@@ -69,7 +103,13 @@ def _run_worker(action: str, *, directory: Path, formula: bool, progress: Callab
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait(timeout=3)
+            try:
+                child.stdout.close()
+            except OSError:
+                pass
             raise
+        finally:
+            reader.join(timeout=1.0)
     if code != 0:
         raise RuntimeError(
             f"Docling model {action} failed (worker exit code {code}). "
