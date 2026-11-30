@@ -181,7 +181,8 @@ public sealed class ModelCenterWindow : Window
     private List<ProfileEntry> _profileEntries = new();
     private bool _loading;
     private bool _engineReady;
-    private bool _engineManagedAvailable;
+    private bool _engineCanVerify;
+    private bool _engineCanUninstall;
     private string? _activeDoclingJobId;
     private DateTimeOffset? _activeJobStartedAt;
     private CancellationTokenSource? _jobWatchCts;
@@ -746,8 +747,8 @@ public sealed class ModelCenterWindow : Window
     {
         var busy = !string.IsNullOrEmpty(_activeDoclingJobId);
         _installEngineButton.IsEnabled = !busy;
-        _verifyEngineButton.IsEnabled = !busy && _engineManagedAvailable;
-        _uninstallEngineButton.IsEnabled = !busy && _engineManagedAvailable;
+        _verifyEngineButton.IsEnabled = !busy && _engineCanVerify;
+        _uninstallEngineButton.IsEnabled = !busy && _engineCanUninstall;
         _downloadModelsButton.IsEnabled = !busy && _engineReady;
         _verifyModelsButton.IsEnabled = !busy && _engineReady;
         _modelDependencyHint.IsVisible = !_engineReady;
@@ -777,12 +778,18 @@ public sealed class ModelCenterWindow : Window
             var ver = Value(engine, "docling_version", "missing");
             var torchVer = Value(engine, "torch_version");
             _engineReady = engine.TryGetProperty("ready", out var readyEl) && readyEl.GetBoolean();
-            _engineManagedAvailable = engine.TryGetProperty("managed_available", out var ma) && ma.GetBoolean();
+            var managedAvailable = engine.TryGetProperty("managed_available", out var ma) && ma.GetBoolean();
+            var pythonExists = engine.TryGetProperty("managed_python_exists", out var pyEl) && pyEl.GetBoolean();
+            var dirExists = engine.TryGetProperty("managed_dir_exists", out var dirEl) && dirEl.GetBoolean();
+            // 即使上次安装中途失败/未自检，只要已生成独立虚拟环境或目录，就允许直接重验或清理
+            _engineCanVerify = managedAvailable || pythonExists;
+            _engineCanUninstall = managedAvailable || dirExists;
             var uvAvailable = engine.TryGetProperty("uv_available", out var uv) && uv.GetBoolean();
             var modeSummary = mode switch
             {
                 "embedded" => $"内置引擎已就绪 · docling {ver}（当前运行环境已包含 Docling）",
                 "managed" => $"独立托管引擎已就绪 · docling {ver}" + (string.IsNullOrWhiteSpace(torchVer) ? "" : $" · torch {torchVer}"),
+                _ when pythonExists => "检测到未完成自检的本地 Docling 引擎（可点击「一键安装」重试或「清理独立引擎」）",
                 _ => "未安装本地 Docling 引擎（导入 PDF 前请点击下方“一键安装”）",
             };
             _engineState.Text = modeSummary
@@ -794,7 +801,8 @@ public sealed class ModelCenterWindow : Window
         else
         {
             _engineReady = false;
-            _engineManagedAvailable = false;
+            _engineCanVerify = false;
+            _engineCanUninstall = false;
             _engineState.Text = "当前后端未返回本地引擎信息，请确认 Python 后端为最新版本。";
         }
         UpdateDoclingActionButtons();

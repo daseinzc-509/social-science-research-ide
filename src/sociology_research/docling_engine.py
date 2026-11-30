@@ -244,6 +244,8 @@ def engine_status() -> dict[str, Any]:
         "ready": bool(embedded_ver or managed_ok),
         "embedded_available": bool(embedded_ver),
         "managed_available": bool(managed_ok),
+        "managed_python_exists": engine_python_executable().is_file(),
+        "managed_dir_exists": engine_directory().exists(),
         "docling_version": version,
         "torch_version": str(state.get("torch_version", "")) if managed_ok else "",
         "pinned_docling_version": PINNED_DOCLING_VERSION,
@@ -337,8 +339,8 @@ def _is_safe_log_line(line: str) -> bool:
     return "http://" not in line and "https://" not in line and "@" not in line
 
 
-def _safe_diagnostic_tail(lines: list[str], *, limit: int = 2) -> str:
-    safe = [line.strip()[:140] for line in lines if _is_safe_log_line(line.strip())]
+def _safe_diagnostic_tail(lines: list[str], *, limit: int = 4) -> str:
+    safe = [line.strip()[:160] for line in lines if _is_safe_log_line(line.strip())]
     if not safe:
         return ""
     return " 诊断摘要：" + " | ".join(safe[-limit:])
@@ -625,6 +627,11 @@ def install_managed_engine(
                         pypi_index,
                         "--extra-index-url",
                         torch_index,
+                        # uv 默认 first-index 且 extra-index 优先；PyTorch CPU 源镜像的旧版公共依赖
+                        # （如 pillow）会与 docling 冲突，显式启用 unsafe-best-match 允许跨源匹配最佳版本，
+                        # 同时保留上一步已安装的 CPU-only torch/torchvision 不被升级替换。
+                        "--index-strategy",
+                        "unsafe-best-match",
                         *CORE_ENGINE_PACKAGES,
                     ],
                 ),

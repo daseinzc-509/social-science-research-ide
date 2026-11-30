@@ -146,18 +146,24 @@ def test_install_managed_engine_respects_download_proxy_strips_api_keys_and_uses
             assert label == "引擎自检"
             assert env.get("HF_HUB_OFFLINE") == "1"
 
-    # 验证命令参数：uv venv -> torch CPU index -> 清华 PyPI + torch CPU extra-index
+    # 验证命令参数：uv venv -> torch CPU index（独占 CPU 源不混 PyPI） -> 清华 PyPI + torch CPU extra-index + unsafe-best-match
     assert invocations[0][0][:4] == [str(fake_uv.resolve()), "venv", "--python", "3.12"]
     assert docling_engine.PYTORCH_CPU_INDEX_URL in invocations[1][0]
+    assert "--index-strategy" not in invocations[1][0]
     assert "torch" in invocations[1][0] and "torchvision" in invocations[1][0]
     assert "https://pypi.tuna.tsinghua.edu.cn/simple" in invocations[2][0]
+    assert "--index-strategy" in invocations[2][0] and "unsafe-best-match" in invocations[2][0]
     assert f"docling=={docling_engine.PINNED_DOCLING_VERSION}" in invocations[2][0]
     assert "rapidocr" in invocations[2][0]
+    assert result["managed_python_exists"] is True
+    assert result["managed_dir_exists"] is True
 
     # 卸载独立引擎安全清理并恢复未安装态
     after_uninstall = docling_engine.uninstall_managed_engine()
     assert after_uninstall["mode"] == "missing"
     assert after_uninstall["ready"] is False
+    assert after_uninstall["managed_python_exists"] is False
+    assert after_uninstall["managed_dir_exists"] is False
     assert not docling_engine.engine_directory().exists()
 
 
@@ -194,7 +200,12 @@ def test_install_rejects_bad_mirror_or_credential_url_and_failed_verify_never_ma
     with pytest.raises(RuntimeError, match="自检失败"):
         docling_engine.install_managed_engine(runner=failing_verify_runner)
     assert docling_engine.managed_engine_ready() is False
-    assert docling_engine.engine_status()["ready"] is False
+    failed_status = docling_engine.engine_status()
+    assert failed_status["ready"] is False
+    assert failed_status["managed_available"] is False
+    # 残缺虚拟环境虽未就绪，但应暴露存在标志以允许桌面端点击「验证」或「清理」
+    assert failed_status["managed_python_exists"] is True
+    assert failed_status["managed_dir_exists"] is True
 
 
 def test_managed_subprocess_parser_and_model_worker_delegation(isolated_home, tmp_path, monkeypatch):
