@@ -375,55 +375,133 @@ class PaperService:
             raise ValueError("no valid non-empty PDF files were uploaded")
 
         job = self.jobs.create("batch-import")
+        total_items = len(prepared) + len(rejected)
+        if hasattr(self.jobs, "set_items"):
+            initial_items: list[dict[str, Any]] = [
+                {
+                    "index": idx,
+                    "total": total_items,
+                    "name": safe_name,
+                    "status": "pending",
+                    "detail": "排队等待解析",
+                    "paper_id": None,
+                }
+                for idx, (safe_name, _) in enumerate(prepared, start=1)
+            ]
+            for rej_offset, rej in enumerate(rejected, start=len(prepared) + 1):
+                initial_items.append(
+                    {
+                        "index": rej_offset,
+                        "total": total_items,
+                        "name": rej["filename"],
+                        "status": "rejected",
+                        "detail": str(rej["error"])[:140],
+                        "paper_id": None,
+                    }
+                )
+            self.jobs.set_items(job.id, initial_items)
 
         def cleanup_temp() -> None:
             shutil.rmtree(temp_dir, ignore_errors=True)
+
+        def _summarize_import_step(raw_message: str) -> str:
+            text = str(raw_message or "").strip()
+            lowered = text.lower()
+            if "elapsed" in lowered or "已用时" in text:
+                return text[:120]
+            if "full-page ocr" in lowered:
+                return "全页 OCR 恢复解析中…"
+            if "docling" in lowered:
+                return "Docling 版面与 OCR 解析中…"
+            if "reference" in lowered:
+                return "提取参考文献中…"
+            if "duplicate" in lowered or "already imported" in lowered:
+                return "检测到已存在记录…"
+            return text[:120]
 
         def work(progress):
             results: list[dict[str, Any]] = []
             attached_count = 0
             progress(f"Batch import: {len(prepared)} valid PDF file(s) queued…")
-            for index, (safe_name, path) in enumerate(prepared, start=1):
-                progress(f"Batch import {index}/{len(prepared)}: {safe_name}")
-                try:
-                    pipeline = self.import_pipeline_factory(
-                        self.data_dir,
-                        self.repository,
-                        progress=progress,
-                    )
-                    record, parsed, created = pipeline.import_pdf(path)
-                    attached = False
-                    if target_project is not None:
-                        attached = self.repository.attach_paper_to_project_if_absent(target_project, record.id)
-                        if attached:
-                            attached_count += 1
-                    results.append(
-                        {
-                            "filename": safe_name,
-                            "status": "imported" if created else "duplicate",
-                            "paper_id": record.id,
-                            "page_count": record.page_count,
-                            "parse_status": str(record.parse_status),
-                            "warnings": list(parsed.warnings),
-                            "attached_to_project": bool(attached),
-                            "error": None,
-                        }
-                    )
-                except JobCancelled:
-                    raise
-                except Exception as exc:  # keep a batch moving after one bad file
-                    results.append(
-                        {
-                            "filename": safe_name,
-                            "status": "failed",
-                            "paper_id": None,
-                            "page_count": None,
-                            "parse_status": None,
-                            "warnings": [],
-                            "error": str(exc),
-                        }
-                    )
-                    progress(f"Failed: {safe_name}: {exc}")
+            try:
+                for index, (safe_name, path) in enumerate(prepared, start=1):
+                    if hasattr(self.jobs, "update_item"):
+                        self.jobs.update_item(job.id, index, status="running", detail="准备解析 PDF…")
+                    progress(f"Batch import {index}/{len(prepared)}: {safe_name}")
+
+                    def item_progress(msg: str, *, _idx: int = index) -> None:
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(
+                                job.id,
+                                _idx,
+                                status="running",
+                                detail=_summarize_import_step(msg),
+                            )
+                        progress(msg)
+
+                    try:
+                        pipeline = self.import_pipeline_factory(
+                            self.data_dir,
+                            self.repository,
+                            progress=item_progress,
+                        )
+                        record, parsed, created = pipeline.import_pdf(path)
+                        attached = False
+                        if target_project is not None:
+                            attached = self.repository.attach_paper_to_project_if_absent(target_project, record.id)
+                            if attached:
+                                attached_count += 1
+                        item_status = "imported" if created else "duplicate"
+                        results.append(
+                            {
+                                "filename": safe_name,
+                                "status": item_status,
+                                "paper_id": record.id,
+                                "page_count": record.page_count,
+                                "parse_status": str(record.parse_status),
+                                "warnings": list(parsed.warnings),
+                                "attached_to_project": bool(attached),
+                                "error": None,
+                            }
+                        )
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(
+                                job.id,
+                                index,
+                                status="done" if created else "duplicate",
+                                detail=(
+                                    f"已导入 · {record.page_count} 页"
+                                    if created
+                                    else f"已存在（复用 · {record.page_count} 页）"
+                                ),
+                                paper_id=record.id,
+                            )
+                    except JobCancelled:
+                        raise
+                    except Exception as exc:  # keep a batch moving after one bad file
+                        results.append(
+                            {
+                                "filename": safe_name,
+                                "status": "failed",
+                                "paper_id": None,
+                                "page_count": None,
+                                "parse_status": None,
+                                "warnings": [],
+                                "error": str(exc),
+                            }
+                        )
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(
+                                job.id,
+                                index,
+                                status="failed",
+                                detail=str(exc)[:140],
+                            )
+                        progress(f"Failed: {safe_name}: {exc}")
+            except JobCancelled:
+                if hasattr(self.jobs, "mark_remaining_cancelled"):
+                    self.jobs.mark_remaining_cancelled(job.id)
+                raise
 
             results.extend(
                 {

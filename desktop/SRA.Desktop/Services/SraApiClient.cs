@@ -675,14 +675,40 @@ public sealed class SraApiClient : IDisposable
         return await ReadJsonAsync<JobSnapshot>(response, cancellationToken);
     }
 
+    private static string BuildJobProgressFingerprint(JobSnapshot snapshot)
+    {
+        var lastMessage = snapshot.Messages.Count > 0 ? snapshot.Messages[^1] : "";
+        if (snapshot.Items.Count == 0)
+        {
+            return $"{snapshot.Status}|{snapshot.Messages.Count}|{lastMessage}";
+        }
+        var itemsBuilder = new StringBuilder(snapshot.Items.Count * 16);
+        foreach (var item in snapshot.Items)
+        {
+            itemsBuilder.Append(item.Index)
+                .Append(':')
+                .Append(item.Status)
+                .Append(':')
+                .Append(item.Detail)
+                .Append(';');
+        }
+        return $"{snapshot.Status}|{snapshot.Messages.Count}|{lastMessage}|{itemsBuilder}";
+    }
+
     public async Task<JobSnapshot?> TryStreamJobEventsAsync(
         string jobId,
         Action<JobSnapshot>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? idleTimeout = null,
+        TimeSpan? maxDuration = null)
     {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromMinutes(20));
-        var token = timeoutCts.Token;
+        var effectiveIdleTimeout = idleTimeout ?? TimeSpan.FromMinutes(30);
+        var effectiveMaxDuration = maxDuration ?? TimeSpan.FromHours(6);
+        var readLineGrace = TimeSpan.FromMinutes(3);
+
+        var started = DateTimeOffset.UtcNow;
+        var lastActivity = started;
+        string? lastFingerprint = null;
 
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
@@ -692,10 +718,10 @@ public sealed class SraApiClient : IDisposable
         using var response = await _http.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
-            token);
-        await EnsureSuccessAsync(response, token);
+            cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
 
-        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var dataBuffer = new StringBuilder();
 
@@ -709,6 +735,12 @@ public sealed class SraApiClient : IDisposable
             dataBuffer.Clear();
             var snapshot = JsonSerializer.Deserialize<JobSnapshot>(json, _jsonOptions)
                 ?? throw new SraApiException("SRA SSE stream returned an invalid job payload.");
+            var fingerprint = BuildJobProgressFingerprint(snapshot);
+            if (!string.Equals(fingerprint, lastFingerprint, StringComparison.Ordinal))
+            {
+                lastFingerprint = fingerprint;
+                lastActivity = DateTimeOffset.UtcNow;
+            }
             onProgress?.Invoke(snapshot);
             if (snapshot.Status == "done")
             {
@@ -725,55 +757,98 @@ public sealed class SraApiClient : IDisposable
             return null;
         }
 
-        try
+        while (true)
         {
-            while (true)
+            cancellationToken.ThrowIfCancellationRequested();
+            var now = DateTimeOffset.UtcNow;
+            if (now - lastActivity > effectiveIdleTimeout)
             {
-                var line = await reader.ReadLineAsync(token);
-                if (line is null)
-                {
-                    return DispatchFrame();
-                }
-                if (line.Length == 0)
-                {
-                    var terminal = DispatchFrame();
-                    if (terminal is not null)
-                    {
-                        return terminal;
-                    }
-                    continue;
-                }
-                if (line.StartsWith(':'))
-                {
-                    continue;
-                }
-                if (line.StartsWith("data:", StringComparison.Ordinal))
-                {
-                    var payloadPart = line[5..].TrimStart();
-                    if (dataBuffer.Length > 0)
-                    {
-                        dataBuffer.Append('\n');
-                    }
-                    dataBuffer.Append(payloadPart);
-                }
+                throw new TimeoutException(
+                    $"后台任务已连续 {(int)effectiveIdleTimeout.TotalMinutes} 分钟没有新进展。"
+                    + "后端任务可能仍在运行，请稍后刷新论文库核实，切勿立即重复导入。");
             }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            throw new TimeoutException("SRA background job did not finish within 20 minutes.");
+            if (now - started > effectiveMaxDuration)
+            {
+                throw new TimeoutException(
+                    $"后台任务总耗时超过 {(int)effectiveMaxDuration.TotalHours} 小时等待上限。"
+                    + "已完成的文档已安全保存，请刷新论文库查看进度。");
+            }
+
+            using var lineTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            lineTimeoutCts.CancelAfter(readLineGrace);
+            string? line;
+            try
+            {
+                line = await reader.ReadLineAsync(lineTimeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && lineTimeoutCts.IsCancellationRequested)
+            {
+                // SSE 通道超过 3 分钟连 keep-alive 都没有，视为半开断流并交给外层平滑降级至幂等轮询
+                throw new IOException("SRA SSE stream read timed out; falling back to idempotent polling.");
+            }
+
+            if (line is null)
+            {
+                return DispatchFrame();
+            }
+            if (line.Length == 0)
+            {
+                var terminal = DispatchFrame();
+                if (terminal is not null)
+                {
+                    return terminal;
+                }
+                continue;
+            }
+            if (line.StartsWith(':'))
+            {
+                continue;
+            }
+            if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                var payloadPart = line[5..].TrimStart();
+                if (dataBuffer.Length > 0)
+                {
+                    dataBuffer.Append('\n');
+                }
+                dataBuffer.Append(payloadPart);
+            }
         }
     }
 
     public async Task<JobSnapshot> WaitForJobAsync(
         string jobId,
         Action<JobSnapshot>? onProgress = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        TimeSpan? idleTimeout = null,
+        TimeSpan? maxDuration = null
     )
     {
+        var effectiveIdleTimeout = idleTimeout ?? TimeSpan.FromMinutes(30);
+        var effectiveMaxDuration = maxDuration ?? TimeSpan.FromHours(6);
         var started = DateTimeOffset.UtcNow;
+        var lastActivity = started;
+        string? lastFingerprint = null;
+
+        void TrackProgress(JobSnapshot snapshot)
+        {
+            var fingerprint = BuildJobProgressFingerprint(snapshot);
+            if (!string.Equals(fingerprint, lastFingerprint, StringComparison.Ordinal))
+            {
+                lastFingerprint = fingerprint;
+                lastActivity = DateTimeOffset.UtcNow;
+            }
+            onProgress?.Invoke(snapshot);
+        }
+
         try
         {
-            var streamed = await TryStreamJobEventsAsync(jobId, onProgress, cancellationToken);
+            var streamed = await TryStreamJobEventsAsync(
+                jobId,
+                TrackProgress,
+                cancellationToken,
+                effectiveIdleTimeout,
+                effectiveMaxDuration);
             if (streamed is not null)
             {
                 return streamed;
@@ -806,7 +881,7 @@ public sealed class SraApiClient : IDisposable
                     snapshot = await GetJobAsync(jobId, cancellationToken);
                 }
             }
-            onProgress?.Invoke(snapshot);
+            TrackProgress(snapshot);
             if (snapshot.Status == "done")
             {
                 return snapshot;
@@ -819,9 +894,18 @@ public sealed class SraApiClient : IDisposable
             {
                 throw new SraApiException(snapshot.Error ?? "SRA background job failed.");
             }
-            if (DateTimeOffset.UtcNow - started > TimeSpan.FromMinutes(20))
+            var now = DateTimeOffset.UtcNow;
+            if (now - lastActivity > effectiveIdleTimeout)
             {
-                throw new TimeoutException("SRA background job did not finish within 20 minutes.");
+                throw new TimeoutException(
+                    $"后台任务已连续 {(int)effectiveIdleTimeout.TotalMinutes} 分钟没有新进展。"
+                    + "后端任务可能仍在运行，请稍后刷新论文库核实，切勿立即重复导入。");
+            }
+            if (now - started > effectiveMaxDuration)
+            {
+                throw new TimeoutException(
+                    $"后台任务总耗时超过 {(int)effectiveMaxDuration.TotalHours} 小时等待上限。"
+                    + "已完成的文档已安全保存，请刷新论文库查看进度。");
             }
             await Task.Delay(750, cancellationToken);
         }

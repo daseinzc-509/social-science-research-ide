@@ -45,6 +45,7 @@ class JobState:
     kind: str
     status: JobStatus = "queued"
     messages: list[str] = field(default_factory=list)
+    items: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] | None = None
     error: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -103,7 +104,7 @@ class JobService:
     def __init__(
         self,
         *,
-        max_messages: int = 300,
+        max_messages: int = 800,
         max_retained_jobs: int = 200,
         max_heavy_workers: int = 1,
         max_analysis_workers: int = 2,
@@ -329,6 +330,75 @@ class JobService:
                 return
             self._append_message_locked(job, clean)
             self._bump_version_locked(job_id)
+
+    def set_items(self, job_id: str, items: list[dict[str, Any]]) -> None:
+        """初始化批量任务的逐篇结构化进度清单，并唤醒 SSE 订阅方。"""
+        normalized: list[dict[str, Any]] = []
+        total = len(items)
+        for fallback_idx, raw in enumerate(items, start=1):
+            normalized.append(
+                {
+                    "index": int(raw.get("index", fallback_idx)),
+                    "total": int(raw.get("total", total)),
+                    "name": str(raw.get("name") or f"item-{fallback_idx}"),
+                    "status": str(raw.get("status") or "pending"),
+                    "detail": str(raw.get("detail") or ""),
+                    "paper_id": raw.get("paper_id"),
+                }
+            )
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            job.items = normalized
+            self._bump_version_locked(job_id)
+
+    def update_item(
+        self,
+        job_id: str,
+        index: int,
+        *,
+        status: str | None = None,
+        detail: str | None = None,
+        paper_id: str | None = None,
+    ) -> None:
+        """按 1-based 序号更新单篇子项的状态或阶段说明，实时推送给前端。"""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            target = next((item for item in job.items if item.get("index") == index), None)
+            if target is None:
+                return
+            changed = False
+            if status is not None and target.get("status") != status:
+                target["status"] = status
+                changed = True
+            if detail is not None:
+                clean_detail = str(detail).strip()[:200]
+                if target.get("detail") != clean_detail:
+                    target["detail"] = clean_detail
+                    changed = True
+            if paper_id is not None and target.get("paper_id") != paper_id:
+                target["paper_id"] = paper_id
+                changed = True
+            if changed:
+                self._bump_version_locked(job_id)
+
+    def mark_remaining_cancelled(self, job_id: str, detail: str = "任务已取消") -> None:
+        """任务取消时将仍处于排队或运行中的子项统一标记为 cancelled。"""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            changed = False
+            for item in job.items:
+                if item.get("status") in {"pending", "running"}:
+                    item["status"] = "cancelled"
+                    item["detail"] = detail
+                    changed = True
+            if changed:
+                self._bump_version_locked(job_id)
 
     def _finish(
         self,

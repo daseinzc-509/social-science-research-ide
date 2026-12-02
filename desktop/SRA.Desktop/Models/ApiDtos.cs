@@ -21,6 +21,27 @@ public sealed class JobAccepted
     public string JobId { get; init; } = "";
 }
 
+public sealed class JobItemSnapshot
+{
+    [JsonPropertyName("index")]
+    public int Index { get; init; }
+
+    [JsonPropertyName("total")]
+    public int Total { get; init; }
+
+    [JsonPropertyName("name")]
+    public string Name { get; init; } = "";
+
+    [JsonPropertyName("status")]
+    public string Status { get; init; } = "pending";
+
+    [JsonPropertyName("detail")]
+    public string Detail { get; init; } = "";
+
+    [JsonPropertyName("paper_id")]
+    public string? PaperId { get; init; }
+}
+
 public sealed class JobSnapshot
 {
     [JsonPropertyName("id")]
@@ -34,6 +55,9 @@ public sealed class JobSnapshot
 
     [JsonPropertyName("messages")]
     public List<string> Messages { get; init; } = [];
+
+    [JsonPropertyName("items")]
+    public List<JobItemSnapshot> Items { get; init; } = [];
 
     [JsonPropertyName("result")]
     public JsonElement? Result { get; init; }

@@ -94,24 +94,76 @@ class AnalysisService:
         if not selected:
             raise ValueError("no papers are waiting for analysis")
         job = self.jobs.create("batch-analysis")
+        if hasattr(self.jobs, "set_items"):
+            initial_items: list[dict[str, Any]] = []
+            for idx, pid in enumerate(selected, start=1):
+                paper_rec = self.repository.get_paper(pid)
+                initial_items.append(
+                    {
+                        "index": idx,
+                        "total": len(selected),
+                        "name": paper_rec.original_name if paper_rec is not None else pid,
+                        "status": "pending",
+                        "detail": "排队等待分析",
+                        "paper_id": pid,
+                    }
+                )
+            self.jobs.set_items(job.id, initial_items)
+
+        def _summarize_analysis_step(raw_message: str) -> str:
+            text = str(raw_message or "").strip()
+            lowered = text.lower()
+            if "saving paper card" in lowered or "paper card saved" in lowered:
+                return "正在保存 Paper Card…"
+            if "pro" in lowered:
+                return "Pro 深度审读中…"
+            if "evidence" in lowered or "metadata" in lowered:
+                return "整理证据与元数据…"
+            if "lite" in lowered:
+                return "Lite 事实提取中…"
+            return text[:120]
 
         def work(progress):
             done = 0
             failed: list[dict[str, str]] = []
-            for index, paper_id in enumerate(selected, start=1):
-                paper = self.repository.get_paper(paper_id)
-                if paper is None:
-                    failed.append({"paper_id": paper_id, "error": "unknown_paper"})
-                    continue
-                progress(f"Batch analysis {index}/{len(selected)}: {paper.original_name}")
-                try:
-                    self.pipeline_factory(self.repository, progress=progress).analyze(paper_id)
-                    done += 1
-                except JobCancelled:
-                    raise
-                except Exception as exc:
-                    failed.append({"paper_id": paper_id, "error": str(exc)})
-                    progress(f"Failed: {paper.original_name}: {exc}")
+            try:
+                for index, paper_id in enumerate(selected, start=1):
+                    paper = self.repository.get_paper(paper_id)
+                    if paper is None:
+                        failed.append({"paper_id": paper_id, "error": "unknown_paper"})
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(job.id, index, status="failed", detail="未找到对应文献记录")
+                        continue
+                    if hasattr(self.jobs, "update_item"):
+                        self.jobs.update_item(job.id, index, status="running", detail="准备开始分析…")
+                    progress(f"Batch analysis {index}/{len(selected)}: {paper.original_name}")
+
+                    def item_progress(msg: str, *, _idx: int = index) -> None:
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(
+                                job.id,
+                                _idx,
+                                status="running",
+                                detail=_summarize_analysis_step(msg),
+                            )
+                        progress(msg)
+
+                    try:
+                        self.pipeline_factory(self.repository, progress=item_progress).analyze(paper_id)
+                        done += 1
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(job.id, index, status="done", detail="分析完成 · Paper Card 已保存")
+                    except JobCancelled:
+                        raise
+                    except Exception as exc:
+                        failed.append({"paper_id": paper_id, "error": str(exc)})
+                        if hasattr(self.jobs, "update_item"):
+                            self.jobs.update_item(job.id, index, status="failed", detail=str(exc)[:140])
+                        progress(f"Failed: {paper.original_name}: {exc}")
+            except JobCancelled:
+                if hasattr(self.jobs, "mark_remaining_cancelled"):
+                    self.jobs.mark_remaining_cancelled(job.id)
+                raise
             return {
                 "selected": len(selected),
                 "completed": done,

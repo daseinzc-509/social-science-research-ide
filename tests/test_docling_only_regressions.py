@@ -260,6 +260,8 @@ def test_frozen_pdfium_roundtrip():
     assert pdf_roundtrip().startswith(b"\x89PNG\r\n\x1a\n")
 
 def test_docling_two_pass_conversion_accepts_clear_quality_improvement(monkeypatch, tmp_path):
+    # 隔离 SRA_HOME，避免本机已开启托管 Docling 模型配置影响 stub 模块测试
+    monkeypatch.setenv("SRA_HOME", str(tmp_path / "isolated-home"))
     def module(name):
         created = types.ModuleType(name)
         monkeypatch.setitem(sys.modules, name, created)

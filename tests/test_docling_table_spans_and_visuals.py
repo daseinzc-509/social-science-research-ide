@@ -205,6 +205,8 @@ def test_optional_formula_enrichment_disabled_by_default(monkeypatch):
 
 
 def test_formula_mode_fallback_to_standard_does_not_discard_document(monkeypatch, tmp_path):
+    # 隔离 SRA_HOME，避免本机已开启托管 Docling 模型配置影响 stub 模块测试
+    monkeypatch.setenv("SRA_HOME", str(tmp_path / "isolated-home"))
     for name in [
         "docling", "docling.datamodel", "docling.datamodel.base_models",
         "docling.datamodel.pipeline_options", "docling.document_converter",

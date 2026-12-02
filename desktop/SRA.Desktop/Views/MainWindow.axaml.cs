@@ -267,6 +267,11 @@ public partial class MainWindow : Window
         if (ViewModel is not null) await ViewModel.CancelActiveJobAsync();
     }
 
+    private void ClearBatchJobItems_Click(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.ClearBatchJobItems();
+    }
+
     private async void QuickDoctorPage_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null) await ViewModel.RunDoctorAsync(false);

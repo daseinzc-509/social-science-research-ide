@@ -17,11 +17,21 @@ class JobAccepted(BaseModel):
     job_id: str
 
 
+class JobItemSnapshot(BaseModel):
+    index: int
+    total: int
+    name: str
+    status: str
+    detail: str = ""
+    paper_id: str | None = None
+
+
 class JobSnapshot(BaseModel):
     id: str
     kind: str
     status: str
     messages: list[str] = Field(default_factory=list)
+    items: list[JobItemSnapshot] = Field(default_factory=list)
     result: dict[str, Any] | None = None
     error: str | None = None
     created_at: str

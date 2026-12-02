@@ -36,17 +36,25 @@ public partial class MainWindowViewModel
     {
         if (IsBusy) return;
         IsBusy = true;
+        IsCancellingJob = false;
+        ClearBatchJobItems();
+        JobStage = "准备中";
+        JobProgress = 6;
+        JobIndeterminate = true;
+        StatusText = "正在启动批量分析…";
         DashboardOutput = "正在启动批量分析…";
         try
         {
             var accepted = await _api.StartBatchAnalysisAsync();
             ActiveJobId = accepted.JobId;
-            await _api.WaitForJobAsync(accepted.JobId, snapshot =>
+            var completed = await _api.WaitForJobAsync(accepted.JobId, snapshot =>
             {
+                ApplyJobSnapshot(snapshot);
                 DashboardOutput = snapshot.Messages.Count == 0
                     ? $"{snapshot.Kind}: {snapshot.Status}"
                     : string.Join(Environment.NewLine, snapshot.Messages);
             });
+            ApplyJobSnapshot(completed);
             var papers = await _api.GetPapersAsync();
             _allPapers.Clear();
             _allPapers.AddRange(papers);
@@ -59,11 +67,24 @@ public partial class MainWindowViewModel
         {
             DashboardOutput += Environment.NewLine + Environment.NewLine + exc.Message;
             StatusText = exc.Message;
+            JobStage = "已取消";
+            JobIndeterminate = false;
+            await LoadDashboardAsync();
+        }
+        catch (TimeoutException exc)
+        {
+            DashboardOutput += Environment.NewLine + Environment.NewLine + exc.Message;
+            StatusText = exc.Message;
+            JobStage = "任务结果待核实";
+            JobIndeterminate = false;
             await LoadDashboardAsync();
         }
         catch (Exception exc)
         {
             DashboardOutput += Environment.NewLine + Environment.NewLine + exc.Message;
+            StatusText = exc.Message;
+            JobStage = "发生错误";
+            JobIndeterminate = false;
         }
         finally
         {
@@ -300,6 +321,147 @@ public partial class MainWindowViewModel
     private static string JsonValue(JsonElement element, string name)
     {
         return element.TryGetProperty(name, out var value) ? value.ToString() : "—";
+    }
+
+    public async Task CancelActiveJobAsync()
+    {
+        var jobId = ActiveJobId;
+        if (string.IsNullOrWhiteSpace(jobId) || IsCancellingJob)
+        {
+            return;
+        }
+        IsCancellingJob = true;
+        StatusText = "正在请求取消后台任务，将在下一个安全检查点停止…";
+        JobStage = "正在取消";
+        try
+        {
+            await _api.CancelJobAsync(jobId);
+        }
+        catch (Exception exc)
+        {
+            StatusText = "取消任务请求失败：" + exc.Message;
+            IsCancellingJob = false;
+        }
+    }
+
+    private async Task<JobSnapshot> TrackJobAsync(string jobId)
+    {
+        return await _api.WaitForJobAsync(jobId, ApplyJobSnapshot);
+    }
+
+    public void ClearBatchJobItems()
+    {
+        if (BatchJobItems.Count > 0)
+        {
+            BatchJobItems.Clear();
+            OnPropertyChanged(nameof(HasBatchJobItems));
+            OnPropertyChanged(nameof(CanClearBatchJobItems));
+        }
+        BatchJobSummaryText = "";
+    }
+
+    private void SyncBatchJobItems(IReadOnlyList<JobItemSnapshot> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+        var sameShape = BatchJobItems.Count == items.Count;
+        if (sameShape)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (BatchJobItems[i].Index != items[i].Index)
+                {
+                    sameShape = false;
+                    break;
+                }
+            }
+        }
+        if (sameShape)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                BatchJobItems[i].UpdateFrom(items[i]);
+            }
+        }
+        else
+        {
+            BatchJobItems.Clear();
+            foreach (var item in items)
+            {
+                var view = new BatchJobItemView { Index = item.Index };
+                view.UpdateFrom(item);
+                BatchJobItems.Add(view);
+            }
+            OnPropertyChanged(nameof(HasBatchJobItems));
+            OnPropertyChanged(nameof(CanClearBatchJobItems));
+        }
+    }
+
+    private void ApplyJobSnapshot(JobSnapshot snapshot)
+    {
+        JobLog = snapshot.Messages.Count == 0
+            ? $"{snapshot.Kind}: {snapshot.Status}"
+            : string.Join(Environment.NewLine, snapshot.Messages);
+        var last = snapshot.Messages.LastOrDefault() ?? $"任务状态：{snapshot.Status}";
+        StatusText = last;
+
+        if (snapshot.Items.Count > 0)
+        {
+            SyncBatchJobItems(snapshot.Items);
+            var total = snapshot.Items.Count;
+            var doneCount = snapshot.Items.Count(item => item.Status == "done");
+            var dupCount = snapshot.Items.Count(item => item.Status == "duplicate");
+            var failCount = snapshot.Items.Count(item => item.Status is "failed" or "rejected");
+            var cancelCount = snapshot.Items.Count(item => item.Status == "cancelled");
+            var running = snapshot.Items.FirstOrDefault(item => item.Status == "running");
+            var finishedCount = doneCount + dupCount + failCount + cancelCount;
+
+            var summaryParts = new List<string> { $"成功 {doneCount}" };
+            if (dupCount > 0) summaryParts.Add($"重复 {dupCount}");
+            if (failCount > 0) summaryParts.Add($"失败 {failCount}");
+            if (cancelCount > 0) summaryParts.Add($"已取消 {cancelCount}");
+            BatchJobSummaryText = $"进度 {finishedCount}/{total} 篇（{string.Join(" · ", summaryParts)}）";
+
+            if (snapshot.Status == "done")
+            {
+                JobStage = failCount > 0 ? $"部分完成 · {finishedCount}/{total}" : $"完成 · {total}/{total}";
+                JobProgress = 100;
+                JobIndeterminate = false;
+            }
+            else if (snapshot.Status == "cancelled")
+            {
+                JobStage = $"已取消 · {finishedCount}/{total}";
+                JobProgress = Math.Clamp(Math.Round(finishedCount * 100.0 / total), 0, 100);
+                JobIndeterminate = false;
+            }
+            else if (snapshot.Status == "error")
+            {
+                JobStage = "发生错误";
+                JobProgress = 100;
+                JobIndeterminate = false;
+            }
+            else
+            {
+                var currentNumber = running is not null ? running.Index : Math.Min(finishedCount + 1, total);
+                JobStage = $"批量处理 {currentNumber}/{total}";
+                var fractional = finishedCount + (running is not null ? 0.35 : 0.0);
+                JobProgress = Math.Clamp(Math.Round(fractional * 100.0 / total), 3, 99);
+                JobIndeterminate = false;
+                if (running is not null)
+                {
+                    StatusText = $"[{running.Index}/{total}] {running.Name}"
+                        + (string.IsNullOrWhiteSpace(running.Detail) ? "" : $" — {running.Detail}");
+                }
+            }
+            return;
+        }
+
+        var visual = JobVisual(snapshot.Messages, snapshot.Status);
+        JobStage = visual.Stage;
+        JobProgress = visual.Progress;
+        JobIndeterminate = visual.Indeterminate;
     }
 
     private static (string Stage, double Progress, bool Indeterminate) JobVisual(IReadOnlyList<string> messages, string status)

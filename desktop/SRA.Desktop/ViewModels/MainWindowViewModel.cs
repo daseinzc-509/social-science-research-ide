@@ -62,6 +62,7 @@ public partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<TableItem> Tables { get; } = [];
     public ObservableCollection<VisualSourceItem> Formulas { get; } = [];
     public ObservableCollection<VisualSourceItem> Figures { get; } = [];
+    public ObservableCollection<BatchJobItemView> BatchJobItems { get; } = [];
 
     [ObservableProperty] private PaperSummary? selectedPaper;
     [ObservableProperty] private PaperDetailResponse? selectedDetail;
@@ -105,6 +106,7 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string jobStage = "准备就绪";
     [ObservableProperty] private double jobProgress;
     [ObservableProperty] private bool jobIndeterminate;
+    [ObservableProperty] private string batchJobSummaryText = "";
     [ObservableProperty] private string? activeJobId;
     [ObservableProperty] private bool isCancellingJob;
     [ObservableProperty] private string researchContext = "";
@@ -160,6 +162,8 @@ public partial class MainWindowViewModel : ObservableObject
     public string ReadingRecommendationsCount => ReadingRecommendations.Count.ToString();
     public bool CanRunPaperActions => HasSelection && !IsBusy;
     public bool CanCancelJob => !string.IsNullOrWhiteSpace(ActiveJobId) && !IsCancellingJob;
+    public bool HasBatchJobItems => BatchJobItems.Count > 0;
+    public bool CanClearBatchJobItems => HasBatchJobItems && !IsBusy;
     public string AnalyzeButtonText => HasCard ? "重新分析" : "开始分析";
     public string RawCardToggleButtonText => ShowFullRawCardJson ? "切回流畅预览" : "展开完整 JSON";
     public Uri? SelectedPdfUri => SelectedPaper is null ? null : _api.PaperPdfUri(SelectedPaper.Id);
@@ -192,7 +196,11 @@ public partial class MainWindowViewModel : ObservableObject
         _ = LoadSelectedPaperAsync(value, _selectionCts.Token);
     }
 
-    partial void OnIsBusyChanged(bool value) => RaiseSelectionState();
+    partial void OnIsBusyChanged(bool value)
+    {
+        RaiseSelectionState();
+        OnPropertyChanged(nameof(CanClearBatchJobItems));
+    }
     partial void OnActiveJobIdChanged(string? value) => OnPropertyChanged(nameof(CanCancelJob));
     partial void OnIsCancellingJobChanged(bool value) => OnPropertyChanged(nameof(CanCancelJob));
     partial void OnStudyRationaleChanged(string value) => OnPropertyChanged(nameof(HasStudyRationale));
@@ -460,27 +468,6 @@ public partial class MainWindowViewModel : ObservableObject
         return summary;
     }
 
-    public async Task CancelActiveJobAsync()
-    {
-        var jobId = ActiveJobId;
-        if (string.IsNullOrWhiteSpace(jobId) || IsCancellingJob)
-        {
-            return;
-        }
-        IsCancellingJob = true;
-        StatusText = "正在请求取消后台任务，将在下一个安全检查点停止…";
-        JobStage = "正在取消";
-        try
-        {
-            await _api.CancelJobAsync(jobId);
-        }
-        catch (Exception exc)
-        {
-            StatusText = "取消任务请求失败：" + exc.Message;
-            IsCancellingJob = false;
-        }
-    }
-
     private async Task RunJobAsync(
         string initialMessage,
         Func<Task<JobAccepted>> starter,
@@ -493,6 +480,7 @@ public partial class MainWindowViewModel : ObservableObject
         IsBusy = true;
         IsCancellingJob = false;
         ActiveJobId = null;
+        ClearBatchJobItems();
         StatusText = initialMessage;
         JobLog = initialMessage;
         JobStage = "准备中";
@@ -503,6 +491,7 @@ public partial class MainWindowViewModel : ObservableObject
             var accepted = await starter();
             ActiveJobId = accepted.JobId;
             var completed = await TrackJobAsync(accepted.JobId);
+            ApplyJobSnapshot(completed);
             if (selectResultPaper)
             {
                 preferredPaperId = completed.ResultString("paper_id") ?? preferredPaperId;
@@ -545,6 +534,20 @@ public partial class MainWindowViewModel : ObservableObject
             {
             }
         }
+        catch (TimeoutException exc)
+        {
+            StatusText = exc.Message;
+            JobStage = "任务结果待核实";
+            JobIndeterminate = false;
+            JobLog += Environment.NewLine + Environment.NewLine + exc.Message;
+            try
+            {
+                await RefreshAfterJobAsync(preferredPaperId);
+            }
+            catch (Exception)
+            {
+            }
+        }
         catch (Exception exc) when (exc is HttpRequestException or TaskCanceledException)
         {
             // Uncertain POST/GET transport result. The backend may already
@@ -570,22 +573,5 @@ public partial class MainWindowViewModel : ObservableObject
             IsCancellingJob = false;
             IsBusy = false;
         }
-    }
-
-    private async Task<JobSnapshot> TrackJobAsync(string jobId)
-    {
-        return await _api.WaitForJobAsync(
-            jobId,
-            snapshot =>
-            {
-                JobLog = snapshot.Messages.Count == 0 ? $"{snapshot.Kind}: {snapshot.Status}" : string.Join(Environment.NewLine, snapshot.Messages);
-                var last = snapshot.Messages.LastOrDefault() ?? $"任务状态：{snapshot.Status}";
-                StatusText = last;
-                var visual = JobVisual(snapshot.Messages, snapshot.Status);
-                JobStage = visual.Stage;
-                JobProgress = visual.Progress;
-                JobIndeterminate = visual.Indeterminate;
-            }
-        );
     }
 }

@@ -363,11 +363,47 @@
             <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" />
 
             <StackPanel Spacing="8">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="运行状态" FontWeight="SemiBold" FontSize="13" />
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                <TextBlock Text="运行状态" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="1" Text="{Binding JobStage}" Foreground="{DynamicResource AccentBrush}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Content="取消" Classes="danger compact" Click="CancelJob_Click" IsVisible="{Binding CanCancelJob}" Padding="8,2" MinHeight="22" FontSize="10.5" VerticalAlignment="Center" />
               </Grid>
               <ProgressBar Minimum="0" Maximum="100" Value="{Binding JobProgress}" IsIndeterminate="{Binding JobIndeterminate}" Height="5" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding HasBatchJobItems}">
+                <TextBlock Text="{Binding BatchJobSummaryText}" Foreground="{DynamicResource InkBrush}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="清空" Classes="ghost compact" Click="ClearBatchJobItems_Click" IsVisible="{Binding CanClearBatchJobItems}" Padding="6,2" MinHeight="22" FontSize="10.5" VerticalAlignment="Center" />
+              </Grid>
+              <Border Classes="soft-card" Padding="8,6" IsVisible="{Binding HasBatchJobItems}">
+                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding BatchJobItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:BatchJobItemView">
+                        <Border Padding="4,5" BorderBrush="{DynamicResource OutlineSubtleBrush}" BorderThickness="0,0,0,1">
+                          <StackPanel Spacing="2">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                              <TextBlock Text="{Binding OrderLabel}" Classes="tertiary" FontFamily="Consolas" FontSize="10.5" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip.Tip="{Binding Name}" FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <Border Grid.Column="2" CornerRadius="999" Padding="6,1.5" Background="{DynamicResource TonalFillBrush}" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusLabel}" Foreground="{DynamicResource OnTonalFillBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                              </Border>
+                              <Border Grid.Column="2" CornerRadius="999" Padding="6,1.5" Background="{DynamicResource EmeraldSoftBrush}" IsVisible="{Binding IsDone}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusLabel}" Foreground="{DynamicResource EmeraldInkBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                              </Border>
+                              <Border Grid.Column="2" CornerRadius="999" Padding="6,1.5" Background="{DynamicResource RedSoftBrush}" IsVisible="{Binding IsFailed}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusLabel}" Foreground="{DynamicResource RedInkBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                              </Border>
+                              <Border Grid.Column="2" CornerRadius="999" Padding="6,1.5" Background="{DynamicResource SurfaceMutedBrush}" IsVisible="{Binding IsMuted}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusLabel}" Classes="muted" FontSize="9.5" FontWeight="SemiBold" />
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding Detail}" IsVisible="{Binding HasDetail}" Classes="tertiary" FontSize="10.5" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Margin="20,0,0,0" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Border>
               <TextBlock Text="{Binding SelectedParseStatus}" Classes="tertiary" TextWrapping="Wrap" FontSize="11.5" />
               <TextBlock Text="{Binding StatusText}" Classes="muted" TextWrapping="Wrap" FontSize="11.5" />
             </StackPanel>
@@ -1047,7 +1083,11 @@
             <TabItem Header="日志">
               <Grid Margin="22" RowDefinitions="Auto,*">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Margin="0,0,0,10">
-                  <StackPanel Spacing="2"><TextBlock Text="{Binding JobStage}" Classes="section-title"/><TextBlock Text="{Binding StatusText}" Classes="muted" FontSize="10"/></StackPanel>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding JobStage}" Classes="section-title"/>
+                    <TextBlock Text="{Binding BatchJobSummaryText}" IsVisible="{Binding HasBatchJobItems}" Foreground="{DynamicResource AccentBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding StatusText}" Classes="muted" FontSize="10"/>
+                  </StackPanel>
                   <ProgressBar Grid.Column="1" Width="180" Height="5" Minimum="0" Maximum="100" Value="{Binding JobProgress}" IsIndeterminate="{Binding JobIndeterminate}" VerticalAlignment="Center" />
                   <Button Grid.Column="2" Content="取消任务" Classes="secondary compact" Click="CancelJob_Click" IsVisible="{Binding CanCancelJob}" VerticalAlignment="Center" />
                 </Grid>

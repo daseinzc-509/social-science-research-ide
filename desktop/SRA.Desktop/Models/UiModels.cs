@@ -570,3 +570,81 @@ public static class JsonRead
 }
 
 public sealed record AnalysisDialogResult(string? ResearchContext, string? ExcludeAfterText, bool Force);
+
+/// <summary>批量导入 / 批量分析队列中的单篇文档实时进度视图项（支持原地更新，不重置滚动位置）。</summary>
+public sealed class BatchJobItemView : INotifyPropertyChanged
+{
+    private string _name = "";
+    private string _status = "pending";
+    private string _detail = "";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public int Index { get; init; }
+    public string OrderLabel => Index.ToString("D2");
+
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (_name == value) return;
+            _name = value;
+            Raise(nameof(Name));
+        }
+    }
+
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value) return;
+            _status = value;
+            Raise(nameof(Status));
+            Raise(nameof(StatusLabel));
+            Raise(nameof(IsRunning));
+            Raise(nameof(IsDone));
+            Raise(nameof(IsFailed));
+            Raise(nameof(IsMuted));
+        }
+    }
+
+    public string Detail
+    {
+        get => _detail;
+        set
+        {
+            if (_detail == value) return;
+            _detail = value;
+            Raise(nameof(Detail));
+            Raise(nameof(HasDetail));
+        }
+    }
+
+    public string StatusLabel => Status switch
+    {
+        "running" => "处理中",
+        "done" => "已完成",
+        "duplicate" => "已存在",
+        "failed" => "失败",
+        "rejected" => "已跳过",
+        "cancelled" => "已取消",
+        _ => "排队中",
+    };
+
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
+    public bool IsRunning => Status == "running";
+    public bool IsDone => Status == "done";
+    public bool IsFailed => Status is "failed" or "rejected";
+    public bool IsMuted => !IsRunning && !IsDone && !IsFailed;
+
+    public void UpdateFrom(JobItemSnapshot snapshot)
+    {
+        Name = snapshot.Name;
+        Status = snapshot.Status;
+        Detail = snapshot.Detail;
+    }
+
+    private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
