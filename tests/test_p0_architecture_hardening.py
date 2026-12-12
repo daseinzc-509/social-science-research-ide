@@ -324,7 +324,11 @@ def test_desktop_p0_orphan_guard_and_job_cancel_contracts():
     host_src = (ROOT / "desktop/SRA.Desktop/Services/LocalBackendHost.cs").read_text(encoding="utf-8")
     job_obj_src = (ROOT / "desktop/SRA.Desktop/Services/WindowsProcessJobObject.cs").read_text(encoding="utf-8")
     client_src = (ROOT / "desktop/SRA.Desktop/Services/SraApiClient.cs").read_text(encoding="utf-8")
-    vm_src = (ROOT / "desktop/SRA.Desktop/ViewModels/MainWindowViewModel.cs").read_text(encoding="utf-8")
+    vm_dir = ROOT / "desktop/SRA.Desktop/ViewModels"
+    vm_src = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(vm_dir.glob("MainWindowViewModel*.cs"))
+    )
     xaml_src = (ROOT / "desktop/SRA.Desktop/Views/MainWindow.axaml").read_text(encoding="utf-8")
 
     assert "--parent-pid" in host_src
