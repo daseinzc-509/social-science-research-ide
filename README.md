@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/daseinzc-509/social-science-research-ide/actions/workflows/ci.yml"><img src="https://github.com/daseinzc-509/social-science-research-ide/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-  <a href="https://github.com/daseinzc-509/social-science-research-ide/releases"><img src="https://img.shields.io/badge/release-v0.2.2-6750A4" alt="Release v0.2.2" /></a>
+  <a href="https://github.com/daseinzc-509/social-science-research-ide/releases"><img src="https://img.shields.io/badge/release-v0.3.0-6750A4" alt="Release v0.3.0" /></a>
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-7969c6" alt="License AGPL-3.0-only" />
   <img src="https://img.shields.io/badge/Windows-x64-3478d6?logo=windows11&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-555555?logo=apple&logoColor=white" alt="macOS Apple Silicon" />
@@ -31,7 +31,7 @@
 </p>
 
 > [!IMPORTANT]
-> **当前版本：`v0.2.2`（单篇论文精读桌面稳定版）。** Windows x64 与 macOS Apple Silicon 均通过 GitHub Actions 原生构建、冻结后端自检与安全门禁，开箱即用无需单独启动 Python 终端。
+> **已发布版本为 `v0.3.0`，支持单篇精读与多文献专题研究。** Windows x64 与 macOS Apple Silicon 的轻量安装包需要先在模型配置中心安装 Docling 解析引擎。
 > - **签名提示**：Windows 安装器暂未购买商业 Authenticode 证书；macOS Apple Silicon（ARM64，macOS 14+）包采用本地 ad-hoc 签名，**尚未经过 Apple Developer ID 公证**，首次打开可能需要在系统「隐私与安全性」中手动放行。
 > - **平台边界**：**macOS Intel（x86_64）与 Linux 暂不提供安装包。**
 
@@ -52,13 +52,14 @@ SRA（Social Science Research IDE）探索一种 **local-first、evidence-first*
 
 ## 🔎 核心能力
 
-| 模块 | 当前能力（`v0.2.2`） |
+| 模块 | 当前能力（`v0.3.0`） |
 | --- | --- |
 | **PDF 理解** | 纯 Docling 版式解析与 OCR（已彻底移除 PyMuPDF 依赖）；保留 page / bbox / `SourceBlock` 与合并单元格表格结构。 |
 | **结构化研究事实** | Lite 提取题名、作者、研究问题与基础事实；元数据按来源与版式规则确定性核验，支持手动修订且重跑不覆盖。 |
 | **独立方法学审读** | Pro 独立回源整篇文档，依据研究类型（实验 / 观察性定量 / 质性 / 理论 / 混合方法）审查研究设计、限定条件与风险。 |
 | **Claim → PDF 跳页高亮** | 点击精读或证据卡片中任意原文证据的「定位 PDF 原文 →」，直跳对应 PDF 页并以琥珀色荧光框高亮对应 `SourceBlock`。 |
 | **局部 OCR 与 v5 独立复评** | 三子分页局部复核窗（框选校订 / 版本历史 / 独立 Pro 复评）；修订可追溯、可撤回，外发前必须本地预检并显式勾选授权。 |
+| **专题研究** | 研究专题、个人笔记、人工审定、证据矩阵与跨文献综合，支持导出 Markdown、CSV 和 RIS。 |
 | **MD3 桌面工作台** | Google Material Design 3 明暗双主题、全窗口拖放导入单篇/批量/文件夹 PDF、高频快捷键（`Ctrl+F` / `Ctrl+/` / `Ctrl+O` / `Esc`）、统一模型与代理配置中心。 |
 | **本地引擎与全文检索** | SQLite WAL 并发加固 + FTS5 中英双语全文检索 + SSE 实时任务流（支持取消与轮询降级）+ 后端防孤儿进程联杀；支持导出 JSON / 精读 Markdown / 解析文本 / Zotero BibTeX。 |
 
@@ -80,11 +81,11 @@ SRA（Social Science Research IDE）探索一种 **local-first、evidence-first*
 
 | 平台 | 发布格式 | 说明 |
 | --- | --- | --- |
-| **Windows x64** | `SRA-Desktop-Setup-win-x64-*.exe`（推荐）、便携 `.zip` | 一体化捆绑桌面端与冻结 Python/Docling 后端；单用户目录安装，卸载默认保留个人研究数据。 |
+| **Windows x64** | `SRA-Desktop-Setup-win-x64-*.exe`（推荐）、便携 `.zip` | 捆绑桌面端与轻量 Python 后端，单独安装 Docling；单用户目录安装，卸载默认保留个人研究数据。 |
 | **macOS Apple Silicon** | `SRA-osx-arm64-*.dmg`（推荐）、`.app` `.zip` | ARM64，macOS 14+；一体化捆绑包，使用本地 ad-hoc 签名，**尚未经过 Apple 公证**。 |
 | macOS Intel / Linux | — | **暂不提供安装包**，不在当前发布矩阵。 |
 
-**捆绑安装版**在启动桌面应用时会自动拉起受 256-bit 进程令牌保护的本地 Python 后端，无须手动打开终端，关闭窗口时同步回收后端进程；首次运行前在「设置 → 打开模型配置中心」填写自己的 Lite / Pro / Vision API 配置，并在「Docling / 增强」中按需管理离线模型权重。
+**捆绑安装版**在启动桌面应用时会自动拉起受 256-bit 进程令牌保护的本地 Python 后端，无须手动打开终端，关闭窗口时同步回收后端进程；首次导入前，打开「设置 → 模型配置中心 → Docling / 增强」，选择「一键安装 / 更新 Docling 引擎（CPU 版）」，按需下载并验证模型权重。在线精读需配置 Lite 和 Pro。图片分析另需 Vision。
 
 ### 源码开发快速开始（Windows）
 
@@ -185,7 +186,11 @@ PDF
 
 ## 🔐 隐私与安全
 
-**本地保存**不等于**完全离线分析**。SRA 默认将论文、SQLite 数据库与模型配置留在当前用户的私有目录；当你主动启动在线 Lite / Pro / Vision 分析或独立复评时，**选中的论文文本片段（或单张裁剪图）会发送给你所配置的模型服务商**。
+**本地存储与在线分析**。SRA 默认将论文、SQLite 数据库与模型配置留在当前用户的私有目录；当你主动启动在线 Lite / Pro / Vision 分析或独立复评时，**选中的论文文本片段（或单张裁剪图）会发送给你所配置的模型服务商**。
+
+**本分支尚未发布的综合功能改动**。综合预览会显示将发送的专题说明、研究问题、聚焦指令、题录、研究画像、主张、人工修正和审读状态。专题笔记、论文归组备注与主张审定备注默认关闭，可分别授权。请在确认前检查完整预览，尤其是自行填写的文字。此流程不会附加原始 PDF 或引文摘录。
+
+每条共识和冲突至少需要两篇不同论文。系统排除无出处和已驳回的主张，保留反证供比较，限制哪些主张可以支撑共识。请逐条核对原文和适用范围，尤其是 AI 摘要。详细规则见[架构说明](docs/ARCHITECTURE.md)。
 
 | 类别 | Windows 捆绑版 | macOS Apple Silicon 捆绑版 |
 | --- | --- | --- |
@@ -227,8 +232,8 @@ conda run -p .conda-env python scripts\check_release_safety.py source .
 | MD3 桌面工作台、全窗口拖放、快捷键、统一模型配置中心、SSE 任务流 | **已实现（v0.2.2）** |
 | Claim → 原文证据直跳 PDF 高亮、局部 OCR 校订与 v5 独立 Pro 复评 | **已实现（v0.2.2）** |
 | Windows + macOS Apple Silicon 一体化打包、离线裁剪与自检流水线 | **已实现（v0.2.2，macOS 暂为自签名）** |
-| 研究项目与跨论文 Evidence Matrix（后端 API 已就绪，接入桌面端前端） | **下一阶段（v0.3.0）** |
-| 个人阅读笔记（`MY NOTE`）编辑、Claim 单条人工审定状态与 PDF 缩放 | **下一阶段（v0.3.0）** |
+| 研究项目、跨论文 Evidence Matrix 与多文献综合 | **已实现（v0.3.0）** |
+| 个人阅读笔记（`MY NOTE`）编辑与 Claim 单条人工审定 | **已实现（v0.3.0）** |
 | Eval Harness 评测基准、显式 Schema Migration、Book Understanding 与综述写作 | **中长期路线** |
 
 > **范围边界：** `SemanticSupportStatus` 属于可复核的模型辅助判断，而不是因果识别、统计显著性或研究结论的数学证明。研究者应对重要引文、解释与外部模型处理政策独立复核。

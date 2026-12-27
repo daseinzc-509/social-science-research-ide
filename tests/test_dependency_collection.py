@@ -136,7 +136,7 @@ def test_release_workflow_uses_bundled_probe_before_assembly():
     assert "--self-test-bundle --profile \"$BUNDLE_PROFILE\"" in release
     assert release.index("--self-test-bundle") < release.index("Assemble complete Windows payload")
     assert release.index("--self-test-bundle") < release.index("package_app.py")
-    assert "tests/test_dependency_collection.py" in ci
+    assert "python -m pytest -q tests" in map(str.strip, ci.splitlines())
     assert "sra-backend.exe" in (ROOT / "scripts/desktop_backend_entry.py").read_text(encoding="utf-8") or "--self-test-bundle" in (ROOT / "scripts/desktop_backend_entry.py").read_text(encoding="utf-8")
 
 

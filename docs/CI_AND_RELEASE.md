@@ -9,7 +9,7 @@
 1. **`python-tests`（`ubuntu-latest`）**
    - 运行 `scripts/check_release_safety.py source .` 源码隐私安全门禁；
    - 字节码编译检查 `python -m compileall -q src scripts installer/macos`；
-   - 运行 19 份离线跨平台回归测试（涵盖 API 契约、P0 并发与防孤儿加固、P1 服务分层、P2 FTS5 检索 / Projects Matrix / SSE 任务流、MD3 桌面端与证据跳页契约、安全分发、裁剪与 DMG 打包策略）。
+   - 通过 `python -m pytest -q tests` 自动发现并运行全目录离线回归测试（涵盖 API 契约、P0 并发与防孤儿加固、P1 服务分层、P2 FTS5 检索 / Projects Matrix / SSE 任务流、MD3 桌面端与证据跳页契约、安全分发、裁剪与 DMG 打包策略）。
 2. **`desktop-compile`（`windows-latest` `win-x64` + `macos-26` `osx-arm64`）**
    - 使用 .NET 10 SDK 编译并自包含发布 `net8.0` / Avalonia 12 桌面端，确保双端代码零错误编译并产出轻量前端 Artifact。
    - 不在每次普通 push 中执行重型 PyInstaller / Docling 后端打包，保持反馈敏捷。

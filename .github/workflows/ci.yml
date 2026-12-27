@@ -31,33 +31,7 @@ jobs:
       - name: Compile Python + run regressions
         run: |
           python -m compileall -q src scripts installer/macos
-          python -m pytest -q \
-            tests/test_api_phase1.py \
-            tests/test_api_phase2.py \
-            tests/test_api_ui_parity.py \
-            tests/test_desktop_chrome.py \
-            tests/test_desktop_md3_and_ux_contract.py \
-            tests/test_desktop_projects_matrix_contract.py \
-            tests/test_notes_and_claim_reviews.py \
-            tests/test_search_panel_and_export_upgrades.py \
-            tests/test_project_synthesis.py \
-            tests/test_ris_matrix_filter_and_search_polish.py \
-            tests/test_managed_docling_engine.py \
-            tests/test_v030_closure_features.py \
-            tests/test_secure_distribution.py \
-            tests/test_desktop_release_pipeline.py \
-            tests/test_crossplatform_desktop.py \
-            tests/test_release_safety_false_positives.py \
-            tests/test_storage_transparency.py \
-            tests/test_build_size_audit.py \
-            tests/test_release_pruning.py \
-            tests/test_dependency_collection.py \
-            tests/test_packaged_runtime_regression.py \
-            tests/test_macos_dmg_packaging.py \
-            tests/test_p0_architecture_hardening.py \
-            tests/test_p0_stability_regressions.py \
-            tests/test_p1_architecture_refactoring.py \
-            tests/test_p2_architecture_evolution.py
+          python -m pytest -q tests
 
   desktop-compile:
     name: Compile ${{ matrix.target }}

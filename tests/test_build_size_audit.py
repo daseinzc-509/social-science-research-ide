@@ -137,7 +137,7 @@ def test_workflow_uploads_small_report_without_releasing_it():
     assert "SRA-build-size-audit-${{ matrix.target }}" in workflow
     assert "cat \"dist/build-size-audit" in workflow
     assert "pattern: SRA-bundle-*" in workflow  # reports are NOT added to public installer assets
-    assert "tests/test_build_size_audit.py" in ci
+    assert "python -m pytest -q tests" in map(str.strip, ci.splitlines())
     assert "osx-x64" not in workflow
 
 

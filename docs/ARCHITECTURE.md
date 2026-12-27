@@ -1,6 +1,6 @@
 # 系统技术架构文档（Architecture Guide）
 
-> 适用版本：`v0.2.2+`（向 `v0.3.0` 跨文献研究工作台演进）
+> 适用版本为 `v0.3.0` 及后续开发分支
 >
 > 本文档说明 Social Science Research IDE（SRA）的前后端分层边界、核心数据流、SQLite 存储结构、本地 `/api/v1` 契约、Avalonia 12 MD3 桌面端实现与双端打包架构。产品理念与中长期路线见 [PROJECT_DESIGN.md](../PROJECT_DESIGN.md)，AI 协作规范与契约红线见 [AGENTS.md](../AGENTS.md)。
 
@@ -122,6 +122,13 @@ flowchart TB
 | `visual` | `/settings/visual`, `/figures/{id}/preview`, `/figures/{id}/analyze` | 裁剪图本地预览与显式授权后的 Vision 图片分析。 |
 | `model_center` | `/model-center`, `/profiles`, `/activate`, `/network`, `/enhancements`, `/engine[/{install,verify}]`, `/models/{mode,download,verify}` | 统一模型配置、代理、独立托管 CPU-only Docling 引擎与离线权重管理。 |
 | `settings` & `workspace` | `/settings/{models,storage}`, `/dashboard`, `/batch-analyze`（支持 `project_id` 专题范围）, `/references/extract-batch`, `/maintenance/{doctor,prune-cache,backup,backup/verify}` | 兼容设置、存储透明化、全库/专题批量队列、库体检维护与 WAL 一致性安全备份校验。 |
+
+### 跨文献综合的证据与外发规则（开发分支，提示词 v1.1）
+
+1. `preview` 与 `run` 共享同一计划。专题笔记、论文归组备注、主张审定备注分别使用 `include_project_notes`、`include_paper_notes`、`include_review_notes`，默认均为 false。预览返回三类发送条数和 `skipped_unsourced_count`。此设置不控制专题说明、聚焦指令和人工修正表述。桌面端和后端应配套更新。
+2. 已驳回、标记为 NO_SOURCE 或缺少有效页码、原文块 ID、非空摘录的主张不进入模型输入。检查使用已保存的卡片引用字段。模型收到定位状态、原主张语义审读、人工审定及共识资格。引用正文仅在本地用于指纹和归档，综合阶段不重新解析 PDF。
+3. 共识和冲突按不同 paper_id 计数，每条至少两篇。共识引用须满足人工确认或修正，或同时满足 SUPPORTED 与 SUPPORTS。待定、CONTRADICTS 和 BACKGROUND_ONLY 不可用于共识，仍可用于冲突讨论。语义判断针对原主张，人工修正后已有反证仍会阻止共识。方法与缺口允许单篇引用。
+4. 预览到请求前以及响应到写入前均核对指纹，变化返回 409。模型仅给摘要、虚构引用或共识及冲突不符合门槛时返回 502，不自动重试。结构校验无法证明行文语义，摘要仍需人工核对。历史快照不回写。
 
 ### 安全与进程生命周期（`api/desktop_entry.py` + `LocalBackendHost.cs`）
 - **捆绑模式**：桌面端 `LocalBackendHost.Launch()` 随机选取本机空闲端口并生成 256-bit 随机令牌写入子进程环境变量 `SRA_DESKTOP_TOKEN`，传递 `--parent-pid <PID>`；后端通过 `DesktopTokenMiddleware` 对所有端点（含 `/health`、`/docs`、`/papers/{id}/pdf`、SSE `/events`）强制校验 `X-SRA-Desktop-Token`。
