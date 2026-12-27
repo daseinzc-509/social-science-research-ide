@@ -1,6 +1,6 @@
 # 系统技术架构文档（Architecture Guide）
 
-> 适用版本为 `v0.3.0` 及后续开发分支
+> 适用版本为 `v0.3.1`
 >
 > 本文档说明 Social Science Research IDE（SRA）的前后端分层边界、核心数据流、SQLite 存储结构、本地 `/api/v1` 契约、Avalonia 12 MD3 桌面端实现与双端打包架构。产品理念与中长期路线见 [PROJECT_DESIGN.md](../PROJECT_DESIGN.md)，AI 协作规范与契约红线见 [AGENTS.md](../AGENTS.md)。
 
@@ -123,7 +123,7 @@ flowchart TB
 | `model_center` | `/model-center`, `/profiles`, `/activate`, `/network`, `/enhancements`, `/engine[/{install,verify}]`, `/models/{mode,download,verify}` | 统一模型配置、代理、独立托管 CPU-only Docling 引擎与离线权重管理。 |
 | `settings` & `workspace` | `/settings/{models,storage}`, `/dashboard`, `/batch-analyze`（支持 `project_id` 专题范围）, `/references/extract-batch`, `/maintenance/{doctor,prune-cache,backup,backup/verify}` | 兼容设置、存储透明化、全库/专题批量队列、库体检维护与 WAL 一致性安全备份校验。 |
 
-### 跨文献综合的证据与外发规则（开发分支，提示词 v1.1）
+### 跨文献综合的证据与外发规则（v0.3.1，提示词 v1.1）
 
 1. `preview` 与 `run` 共享同一计划。专题笔记、论文归组备注、主张审定备注分别使用 `include_project_notes`、`include_paper_notes`、`include_review_notes`，默认均为 false。预览返回三类发送条数和 `skipped_unsourced_count`。此设置不控制专题说明、聚焦指令和人工修正表述。桌面端和后端应配套更新。
 2. 已驳回、标记为 NO_SOURCE 或缺少有效页码、原文块 ID、非空摘录的主张不进入模型输入。检查使用已保存的卡片引用字段。模型收到定位状态、原主张语义审读、人工审定及共识资格。引用正文仅在本地用于指纹和归档，综合阶段不重新解析 PDF。

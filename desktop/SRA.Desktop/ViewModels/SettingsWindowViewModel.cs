@@ -9,6 +9,7 @@ namespace SRA.Desktop.ViewModels;
 public partial class SettingsWindowViewModel : ObservableObject
 {
     private readonly SraApiClient _api;
+    public string InstalledDesktopVersion { get; } = new DesktopUpdateService().InstalledVersionLabel;
 
     public SettingsWindowViewModel(SraApiClient api)
     {

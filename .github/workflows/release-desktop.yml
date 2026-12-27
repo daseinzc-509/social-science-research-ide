@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Preview version, e.g. 0.3.0-rc.1 (no v prefix)'
+        description: 'Preview version, e.g. 0.3.1-rc.1 (no v prefix)'
         required: true
-        default: '0.3.0-rc.1'
+        default: '0.3.1-rc.1'
       backend_profile:
         description: 'slim: lightweight ~70 MB installer with one-click CPU Docling setup; full: offline bundled Docling'
         required: true

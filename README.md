@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/daseinzc-509/social-science-research-ide/actions/workflows/ci.yml"><img src="https://github.com/daseinzc-509/social-science-research-ide/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-  <a href="https://github.com/daseinzc-509/social-science-research-ide/releases"><img src="https://img.shields.io/badge/release-v0.3.0-6750A4" alt="Release v0.3.0" /></a>
+  <a href="https://github.com/daseinzc-509/social-science-research-ide/releases"><img src="https://img.shields.io/github/v/release/daseinzc-509/social-science-research-ide?color=6750A4" alt="GitHub Release" /></a>
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-7969c6" alt="License AGPL-3.0-only" />
   <img src="https://img.shields.io/badge/Windows-x64-3478d6?logo=windows11&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-555555?logo=apple&logoColor=white" alt="macOS Apple Silicon" />
@@ -31,7 +31,7 @@
 </p>
 
 > [!IMPORTANT]
-> **已发布版本为 `v0.3.0`，支持单篇精读与多文献专题研究。** Windows x64 与 macOS Apple Silicon 的轻量安装包需要先在模型配置中心安装 Docling 解析引擎。
+> **当前源码版本为 `v0.3.1`，支持单篇精读与多文献专题研究。** 安装包版本请以 [GitHub Releases](https://github.com/daseinzc-509/social-science-research-ide/releases/latest) 为准。 Windows x64 与 macOS Apple Silicon 的轻量安装包需要先在模型配置中心安装 Docling 解析引擎。
 > - **签名提示**：Windows 安装器暂未购买商业 Authenticode 证书；macOS Apple Silicon（ARM64，macOS 14+）包采用本地 ad-hoc 签名，**尚未经过 Apple Developer ID 公证**，首次打开可能需要在系统「隐私与安全性」中手动放行。
 > - **平台边界**：**macOS Intel（x86_64）与 Linux 暂不提供安装包。**
 
@@ -52,7 +52,7 @@ SRA（Social Science Research IDE）探索一种 **local-first、evidence-first*
 
 ## 🔎 核心能力
 
-| 模块 | 当前能力（`v0.3.0`） |
+| 模块 | 当前能力（`v0.3.1`） |
 | --- | --- |
 | **PDF 理解** | 纯 Docling 版式解析与 OCR（已彻底移除 PyMuPDF 依赖）；保留 page / bbox / `SourceBlock` 与合并单元格表格结构。 |
 | **结构化研究事实** | Lite 提取题名、作者、研究问题与基础事实；元数据按来源与版式规则确定性核验，支持手动修订且重跑不覆盖。 |
@@ -188,7 +188,7 @@ PDF
 
 **本地存储与在线分析**。SRA 默认将论文、SQLite 数据库与模型配置留在当前用户的私有目录；当你主动启动在线 Lite / Pro / Vision 分析或独立复评时，**选中的论文文本片段（或单张裁剪图）会发送给你所配置的模型服务商**。
 
-**本分支尚未发布的综合功能改动**。综合预览会显示将发送的专题说明、研究问题、聚焦指令、题录、研究画像、主张、人工修正和审读状态。专题笔记、论文归组备注与主张审定备注默认关闭，可分别授权。请在确认前检查完整预览，尤其是自行填写的文字。此流程不会附加原始 PDF 或引文摘录。
+**从 v0.3.1 起**，综合预览会显示将发送的专题说明、研究问题、聚焦指令、题录、研究画像、主张、人工修正和审读状态。专题笔记、论文归组备注与主张审定备注默认关闭，可分别授权。请在确认前检查完整预览，尤其是自行填写的文字。此流程不会附加原始 PDF 或引文摘录。
 
 每条共识和冲突至少需要两篇不同论文。系统排除无出处和已驳回的主张，保留反证供比较，限制哪些主张可以支撑共识。请逐条核对原文和适用范围，尤其是 AI 摘要。详细规则见[架构说明](docs/ARCHITECTURE.md)。
 

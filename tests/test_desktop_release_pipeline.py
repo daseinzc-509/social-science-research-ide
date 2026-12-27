@@ -91,3 +91,22 @@ def test_user_prefs_remain_private_and_update_controlled():
     user_vm = (DESKTOP / "ViewModels/MainWindowViewModel.cs").read_text(encoding="utf-8")
     assert "CheckForUpdatesAsync" in user_vm
     assert "FindUpdateAsync" in user_vm
+
+
+def test_release_version_consistency(tmp_path):
+    import re
+    import tomllib
+
+    from sociology_research import __version__
+    from sociology_research.api import create_app
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert __version__ == create_app(data_dir=tmp_path).version == version
+    project = ET.parse(DESKTOP / "SRA.Desktop.csproj")
+    assert project.findtext(".//Version") == version
+    for field in ("AssemblyVersion", "FileVersion"):
+        assert project.findtext(f".//{field}") == f"{version}.0"
+    assert f'#define AppVersion "{version}"' in WIN_SETUP.read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    notes = re.search(rf"(?ms)^## \[v{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog)
+    assert notes and notes[1].strip()

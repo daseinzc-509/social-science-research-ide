@@ -22,7 +22,7 @@
                      Classes="muted" FontSize="11" />
         </StackPanel>
         <Border Grid.Column="1" Background="{DynamicResource SurfaceSoftBrush}" CornerRadius="999" Padding="9,4" VerticalAlignment="Center">
-          <TextBlock Text="v0.1.0" Classes="muted" FontSize="10" />
+          <TextBlock Text="{Binding InstalledDesktopVersion}" Classes="muted" FontSize="10" />
         </Border>
       </Grid>
     </Border>

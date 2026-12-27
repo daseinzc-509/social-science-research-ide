@@ -7,6 +7,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+
+from .. import __version__
 from ..analyzer import PaperAnalysisError
 from ..llm_client import ModelRequestError
 from ..repository import ResearchRepository
@@ -32,7 +34,7 @@ def create_app(
         services = create_application_services(resolved_data_dir, repository)
     app = FastAPI(
         title="Social Science Research IDE Local API",
-        version="0.3.0",
+        version=__version__,
         description="Local-only API boundary shared by the Avalonia desktop and legacy web UI.",
         docs_url="/docs",
         redoc_url=None,
