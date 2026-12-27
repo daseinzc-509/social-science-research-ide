@@ -13,7 +13,9 @@ public sealed class SynthesisPreviewInfo
     public string ProModel { get; init; } = "";
     public string Provider { get; init; } = "";
     public bool IncludeUnreviewed { get; init; } = true;
-    public bool IncludeProjectNotes { get; init; } = true;
+    public bool IncludeProjectNotes { get; init; }
+    public bool IncludePaperNotes { get; init; }
+    public bool IncludeReviewNotes { get; init; }
     public string FocusInstruction { get; init; } = "";
     public int IncludedPaperCount { get; init; }
     public int IncludedClaimCount { get; init; }
@@ -22,6 +24,9 @@ public sealed class SynthesisPreviewInfo
     public int RejectedClaimCount { get; init; }
     public int SkippedUnreviewedCount { get; init; }
     public int ProjectNoteCount { get; init; }
+    public int PaperNoteCount { get; init; }
+    public int ReviewNoteCount { get; init; }
+    public int SkippedUnsourcedCount { get; init; }
     public int ApproximateInputChars { get; init; }
     public int MaximumOutputTokens { get; init; } = 4096;
     public string OutboundPayload { get; init; } = "";
@@ -35,7 +40,9 @@ public sealed class SynthesisPreviewInfo
         ProModel = JsonRead.Text(node, "pro_model"),
         Provider = JsonRead.Text(node, "provider"),
         IncludeUnreviewed = !node.TryGetProperty("include_unreviewed", out var iu) || iu.ValueKind != JsonValueKind.False,
-        IncludeProjectNotes = !node.TryGetProperty("include_project_notes", out var ipn) || ipn.ValueKind != JsonValueKind.False,
+        IncludeProjectNotes = node.TryGetProperty("include_project_notes", out var ipn) && ipn.ValueKind == JsonValueKind.True,
+        IncludePaperNotes = node.TryGetProperty("include_paper_notes", out var paperOpt) && paperOpt.ValueKind == JsonValueKind.True,
+        IncludeReviewNotes = node.TryGetProperty("include_review_notes", out var reviewOpt) && reviewOpt.ValueKind == JsonValueKind.True,
         FocusInstruction = JsonRead.Text(node, "focus_instruction"),
         IncludedPaperCount = ReadInt(node, "included_paper_count"),
         IncludedClaimCount = ReadInt(node, "included_claim_count"),
@@ -44,6 +51,9 @@ public sealed class SynthesisPreviewInfo
         RejectedClaimCount = ReadInt(node, "rejected_claim_count"),
         SkippedUnreviewedCount = ReadInt(node, "skipped_unreviewed_count"),
         ProjectNoteCount = ReadInt(node, "project_note_count"),
+        PaperNoteCount = ReadInt(node, "paper_note_count"),
+        ReviewNoteCount = ReadInt(node, "review_note_count"),
+        SkippedUnsourcedCount = ReadInt(node, "skipped_unsourced_count"),
         ApproximateInputChars = ReadInt(node, "approximate_input_chars"),
         MaximumOutputTokens = ReadInt(node, "maximum_output_tokens", 4096),
         OutboundPayload = JsonRead.Text(node, "outbound_payload"),
@@ -123,6 +133,8 @@ public sealed class SynthesisClaimCitationItem
     public string FieldName { get; init; } = "";
     public string Provenance { get; init; } = "";
     public string HumanStatus { get; init; } = "";
+    public string Verification { get; init; } = "";
+    public string SemanticSupport { get; init; } = "";
     public string Statement { get; init; } = "";
     public string OriginalStatement { get; init; } = "";
     public int? PageNumber { get; init; }
@@ -154,6 +166,8 @@ public sealed class SynthesisClaimCitationItem
             if (IsHumanCorrected) lines.Add("人工审定：✎ 人工修正（HUMAN_REVIEWED）");
             else if (IsHumanConfirmed) lines.Add("人工审定：✓ 已确认（HUMAN_REVIEWED）");
             lines.Add($"主张：{Statement}");
+            if (!string.IsNullOrWhiteSpace(SemanticSupport))
+                lines.Add($"原主张定位：{Verification} · 语义支持：{SemanticSupport}");
             if (!string.IsNullOrWhiteSpace(Quote)) lines.Add($"原文摘录：{Quote}");
             lines.Add(PageNumber is > 0 ? $"点击直跳 PDF 第 {PageNumber} 页高亮原文" : "点击打开该论文精读视图");
             return string.Join("\n", lines);
@@ -175,6 +189,8 @@ public sealed class SynthesisClaimCitationItem
             FieldName = JsonRead.Text(node, "field_name"),
             Provenance = JsonRead.Text(node, "provenance"),
             HumanStatus = JsonRead.Text(node, "human_status"),
+            Verification = JsonRead.Text(node, "verification"),
+            SemanticSupport = JsonRead.Text(node, "semantic_support"),
             Statement = JsonRead.Text(node, "statement"),
             OriginalStatement = JsonRead.Text(node, "original_statement"),
             PageNumber = page,

@@ -448,7 +448,9 @@ class ProjectSynthesisPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     include_unreviewed: bool = True
-    include_project_notes: bool = True
+    include_project_notes: bool = False
+    include_paper_notes: bool = False
+    include_review_notes: bool = False
     focus_instruction: str = Field(default="", max_length=600)
 
 
@@ -459,7 +461,9 @@ class ProjectSynthesisRunRequest(BaseModel):
     approve_external_send: bool = False
     acknowledge_api_cost: bool = False
     include_unreviewed: bool = True
-    include_project_notes: bool = True
+    include_project_notes: bool = False
+    include_paper_notes: bool = False
+    include_review_notes: bool = False
     focus_instruction: str = Field(default="", max_length=600)
 
 
@@ -471,6 +475,8 @@ class ProjectSynthesisPreviewResponse(BaseModel):
     provider: str
     include_unreviewed: bool
     include_project_notes: bool
+    include_paper_notes: bool
+    include_review_notes: bool
     focus_instruction: str = ""
     included_paper_count: int = 0
     included_claim_count: int = 0
@@ -479,6 +485,9 @@ class ProjectSynthesisPreviewResponse(BaseModel):
     rejected_claim_count: int = 0
     skipped_unreviewed_count: int = 0
     project_note_count: int = 0
+    paper_note_count: int = 0
+    review_note_count: int = 0
+    skipped_unsourced_count: int = 0
     approximate_input_chars: int = 0
     maximum_output_tokens: int = 4096
     outbound_payload: str = ""

@@ -82,11 +82,13 @@ public sealed class SynthesisPreviewWindow : Window
                     MetaRow("Pro 模型", preview.ProModel),
                     MetaRow("目标服务商", preview.Provider),
                     MetaRow("输入策略", preview.IncludeUnreviewed
-                        ? $"全部未驳回主张（优先采纳人工修正；已确认 {preview.ConfirmedClaimCount} 条）"
+                        ? $"有出处且未驳回的主张（优先采纳人工修正；已确认 {preview.ConfirmedClaimCount} 条）"
                         : $"严格模式：仅纳入已人工确认/修正主张（已跳过未审定 {preview.SkippedUnreviewedCount} 条）"),
                     MetaRow("估算输入规模", $"约 {preview.ApproximateInputChars:N0} 字符 · 输出上限 {preview.MaximumOutputTokens} tokens · 单次请求"),
                     MetaRow("快照摘要 SHA-256", preview.SnapshotDigest[..Math.Min(20, preview.SnapshotDigest.Length)] + "…"),
-                    MetaRow("数据安全边界", "仅发送结构化主张摘要与人工修正文本，绝不上传完整 PDF，也不修改任何原始 Paper Card"),
+                    MetaRow("跳过缺少出处", $"{preview.SkippedUnsourcedCount} 条主张"),
+                    MetaRow("随请求发送的备注", $"专题笔记 {preview.ProjectNoteCount} 条 · 论文归组 {preview.PaperNoteCount} 条 · 主张审定 {preview.ReviewNoteCount} 条"),
+                    MetaRow("外发范围", "人工修正和专题说明会随主张发送。原文摘录与 PDF 留在本地。请展开下方内容核对。"),
                 },
             },
         };

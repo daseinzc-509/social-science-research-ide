@@ -1,7 +1,5 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
-
-import fitz
+from types import SimpleNamespace
 
 from sociology_research import analyzer, parser
 from sociology_research.analyzer import PaperAnalysisPipeline
@@ -9,6 +7,9 @@ from sociology_research.models import (
     EvidenceReference,
     ExtractedClaim,
     PaperCard,
+    ParsedDocument,
+    ParseStatus,
+    SourceBlock,
     Provenance,
     VerificationStatus,
 )
@@ -32,21 +33,6 @@ BAD_CN = (
 )
 
 
-def make_pdf(path: Path, text: str | None, pages: int = 4) -> None:
-    doc = fitz.open()
-    for _ in range(pages):
-        page = doc.new_page()
-        if text:
-            page.insert_textbox(
-                fitz.Rect(60, 60, 540, 760),
-                (text + "\n") * 4,
-                fontname="china-s",
-                fontsize=10,
-            )
-    doc.save(path)
-    doc.close()
-
-
 def metadata_claim(field: str, quote: str) -> ExtractedClaim:
     return ExtractedClaim(
         field_name=f"metadata.{field}",
@@ -64,7 +50,7 @@ def metadata_claim(field: str, quote: str) -> ExtractedClaim:
     )
 
 
-def main() -> None:
+def test_garbled_text_detection() -> None:
     assert parser._garbled_text_score(GOOD_CN) == 0
     assert not parser._looks_like_garbled_text(GOOD_CN)
     assert not parser._looks_like_garbled_text(GOOD_MIXED)
@@ -72,72 +58,47 @@ def main() -> None:
     assert parser._looks_like_garbled_text(("正常中文�异常字符�" * 10))
     assert not parser._looks_like_garbled_text("短文本#_u")
 
-    with TemporaryDirectory() as td:
-        root = Path(td)
-        good_pdf = root / "good.pdf"
-        bad_pdf = root / "bad.pdf"
-        blank_pdf = root / "blank.pdf"
-        make_pdf(good_pdf, GOOD_CN)
-        make_pdf(bad_pdf, BAD_CN)
-        make_pdf(blank_pdf, None, pages=3)
 
-        good_profile = parser._pdf_text_layer_profile(good_pdf)
-        bad_profile = parser._pdf_text_layer_profile(bad_pdf)
-        blank_profile = parser._pdf_text_layer_profile(blank_pdf)
-        assert not good_profile.needs_ocr and not good_profile.force_full_page_ocr
-        assert bad_profile.needs_ocr and bad_profile.force_full_page_ocr
-        assert bad_profile.suspicious_pages == 4
-        assert blank_profile.needs_ocr and not blank_profile.force_full_page_ocr
+def test_docling_text_and_ocr_quality() -> None:
+    blocks = [SourceBlock(id=str(i), page_number=i, text=text)
+              for i, text in enumerate((GOOD_CN, BAD_CN), 1)]
+    quality = parser._docling_text_quality(blocks, 3)
+    assert quality["suspicious"] == [2]
+    assert quality["empty"] == [3]
+    options = SimpleNamespace(ocr_options=SimpleNamespace())
+    assert parser._enable_full_page_ocr(options)
+    assert options.ocr_options.mode.value == "full_page"
+    assert not parser._enable_full_page_ocr(object())
 
-        good_result = parser.PyMuPDFDocumentParser().parse(
-            good_pdf, paper_id="good", sha256="0" * 64
-        )
-        bad_result = parser.PyMuPDFDocumentParser().parse(
-            bad_pdf, paper_id="bad", sha256="1" * 64
-        )
-        blank_result = parser.PyMuPDFDocumentParser().parse(
-            blank_pdf, paper_id="blank", sha256="2" * 64
-        )
-        assert good_result.status.value == "success"
-        assert bad_result.status.value == "needs_review"
-        assert any("corrupted" in warning for warning in bad_result.warnings)
-        assert blank_result.status.value == "needs_review"
 
-        class OcrOptions:
-            force_full_page_ocr = False
+def test_parser_refresh_invalidates_cached_results(tmp_path: Path):
+    class StubParser:
+        def __init__(self, version):
+            self.version = version
 
-        class Options:
-            ocr_options = OcrOptions()
-
-        options = Options()
-        assert parser._enable_full_page_ocr(options)
-        assert options.ocr_options.force_full_page_ocr is True
-        assert not parser._enable_full_page_ocr(object())
-
-        # Parser-version refresh must invalidate stale cards/cache before analysis.
-        class OldParser(parser.PyMuPDFDocumentParser):
-            version = "old-parser-version"
-
-        repo_root = root / "repo"
-        repo = ResearchRepository(repo_root / "research.sqlite3")
-        record, _, _ = ImportPipeline(repo_root, repo, parser=OldParser()).import_pdf(good_pdf)
-        repo.save_card(
-            PaperCard(
-                paper_id=record.id,
-                lite_model="lite",
-                pro_model="pro",
-                prompt_version="old",
+        def parse(self, path, *, paper_id, sha256, progress=None):
+            return ParsedDocument(
+                paper_id=paper_id, sha256=sha256, source_path=str(path),
+                page_count=1, status=ParseStatus.SUCCESS, parser_version=self.version,
+                blocks=[SourceBlock(id="body", page_number=1, text=self.version)],
             )
-        )
-        repo.save_model_run(record.id, "lite", "lite", "old", "digest", "{}")
-        pipeline = PaperAnalysisPipeline(repo)
-        pipeline.parser = parser.PyMuPDFDocumentParser()
-        refreshed, blocks = pipeline._load_paper_blocks(record.id, exclude_after_text=None)
-        assert refreshed.parser_version == parser.PyMuPDFDocumentParser.version
-        assert blocks
-        assert repo.get_card(record.id) is None
-        assert repo.get_model_run(record.id, "lite", "lite", "old", "digest") is None
 
+    source = tmp_path / "input.pdf"
+    source.write_bytes(b"%PDF-1.4\n% test fixture")
+    repo = ResearchRepository(tmp_path / "research.sqlite3")
+    record, _, _ = ImportPipeline(tmp_path, repo, parser=StubParser("old")).import_pdf(source)
+    repo.save_card(PaperCard(paper_id=record.id, lite_model="lite", pro_model="pro", prompt_version="old"))
+    repo.save_model_run(record.id, "lite", "lite", "old", "digest", "{}")
+    pipeline = PaperAnalysisPipeline(repo)
+    pipeline.parser = StubParser("new")
+    refreshed, blocks = pipeline._load_paper_blocks(record.id, exclude_after_text=None)
+    assert refreshed.parser_version == "new"
+    assert blocks[0].text == "new"
+    assert repo.get_card(record.id) is None
+    assert repo.get_model_run(record.id, "lite", "lite", "old", "digest") is None
+
+
+def test_metadata_normalization_and_conflicts():
     assert analyzer._coerce_metadata_value(
         "doi", "https://doi.org/10.19862/j.cnki.xsyk.001104"
     ) == "10.19862/j.cnki.xsyk.001104"
@@ -186,19 +147,14 @@ def main() -> None:
     assert len(warnings) == 1 and "conflicting supported metadata" in warnings[0]
 
     assert analyzer._metadata_value_supported_by_evidence(
-        "issue", "06", metadata_claim("issue", "学术月刊 2025.6")
+        "issue", "06", metadata_claim("issue", "学术月刊 2025.6"), source_map={}
     )
     assert not analyzer._metadata_value_supported_by_evidence(
-        "issue", "06", metadata_claim("issue", "第112页，共6张图")
+        "issue", "06", metadata_claim("issue", "第112页，共6张图"), source_map={}
     )
     assert analyzer._metadata_value_supported_by_evidence(
         "doi",
         "10.19862/j.cnki.xsyk.001104",
         metadata_claim("doi", "DOI: 10.19862/j.cnki.xsyk.001104"),
+        source_map={},
     )
-
-    print("all bugfix checks passed")
-
-
-if __name__ == "__main__":
-    main()

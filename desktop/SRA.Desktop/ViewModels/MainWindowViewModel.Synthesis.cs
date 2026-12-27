@@ -6,7 +6,7 @@ using SRA.Desktop.Models;
 namespace SRA.Desktop.ViewModels;
 
 /// <summary>
-/// 基于已审定 Evidence Matrix 的多文献综合（Consensus / Conflict / Methodological Divergence / Research Gaps）视图模型逻辑。
+/// 基于 Evidence Matrix 的多文献综合（Consensus / Conflict / Methodological Divergence / Research Gaps）视图模型逻辑。
 /// </summary>
 public partial class MainWindowViewModel
 {
@@ -22,7 +22,9 @@ public partial class MainWindowViewModel
     [ObservableProperty] private bool isSynthesisViewMode;
     [ObservableProperty] private bool isRunningSynthesis;
     [ObservableProperty] private bool synthesisOnlyReviewed;
-    [ObservableProperty] private bool synthesisIncludeProjectNotes = true;
+    [ObservableProperty] private bool synthesisIncludeProjectNotes;
+    [ObservableProperty] private bool synthesisIncludePaperNotes;
+    [ObservableProperty] private bool synthesisIncludeReviewNotes;
     [ObservableProperty] private string synthesisFocusInstruction = "";
     [ObservableProperty] private SynthesisHistorySummary? selectedSynthesisSummary;
     [ObservableProperty] private SynthesisDetailItem? activeSynthesisDetail;
@@ -46,6 +48,16 @@ public partial class MainWindowViewModel
     public string SynthesisConflictsCount => SynthesisConflicts.Count.ToString();
     public string SynthesisMethodDifferencesCount => SynthesisMethodDifferences.Count.ToString();
     public string SynthesisResearchGapsCount => SynthesisResearchGaps.Count.ToString();
+
+    partial void OnActiveProjectChanging(ProjectSummaryView? oldValue, ProjectSummaryView? newValue)
+    {
+        if (oldValue?.Id == newValue?.Id) return;
+        // 切换专题后重新选择外发范围，避免沿用上一个专题的备注授权和自由文本。
+        SynthesisIncludeProjectNotes = false;
+        SynthesisIncludePaperNotes = false;
+        SynthesisIncludeReviewNotes = false;
+        SynthesisFocusInstruction = "";
+    }
 
     partial void OnIsSynthesisViewModeChanged(bool value)
     {
@@ -201,6 +213,8 @@ public partial class MainWindowViewModel
                 proj.Id,
                 includeUnreviewed: !SynthesisOnlyReviewed,
                 includeProjectNotes: SynthesisIncludeProjectNotes,
+                includePaperNotes: SynthesisIncludePaperNotes,
+                includeReviewNotes: SynthesisIncludeReviewNotes,
                 focusInstruction: SynthesisFocusInstruction);
             return SynthesisPreviewInfo.FromJson(raw);
         }
@@ -227,6 +241,8 @@ public partial class MainWindowViewModel
                 acknowledgeApiCost: consent.AcknowledgeApiCost,
                 includeUnreviewed: preview.IncludeUnreviewed,
                 includeProjectNotes: preview.IncludeProjectNotes,
+                includePaperNotes: preview.IncludePaperNotes,
+                includeReviewNotes: preview.IncludeReviewNotes,
                 focusInstruction: preview.FocusInstruction);
             var detail = SynthesisDetailItem.FromJson(raw);
             ApplySynthesisDetail(detail);

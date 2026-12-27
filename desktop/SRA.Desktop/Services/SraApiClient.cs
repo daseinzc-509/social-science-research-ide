@@ -261,7 +261,9 @@ public sealed class SraApiClient : IDisposable
     public async Task<JsonElement> PreviewProjectSynthesisAsync(
         string projectId,
         bool includeUnreviewed = true,
-        bool includeProjectNotes = true,
+        bool includeProjectNotes = false,
+        bool includePaperNotes = false,
+        bool includeReviewNotes = false,
         string focusInstruction = "",
         CancellationToken cancellationToken = default)
     {
@@ -271,6 +273,8 @@ public sealed class SraApiClient : IDisposable
             {
                 include_unreviewed = includeUnreviewed,
                 include_project_notes = includeProjectNotes,
+                include_paper_notes = includePaperNotes,
+                include_review_notes = includeReviewNotes,
                 focus_instruction = focusInstruction ?? "",
             },
             _jsonOptions,
@@ -284,7 +288,9 @@ public sealed class SraApiClient : IDisposable
         bool approveExternalSend,
         bool acknowledgeApiCost,
         bool includeUnreviewed = true,
-        bool includeProjectNotes = true,
+        bool includeProjectNotes = false,
+        bool includePaperNotes = false,
+        bool includeReviewNotes = false,
         string focusInstruction = "",
         CancellationToken cancellationToken = default)
     {
@@ -297,6 +303,8 @@ public sealed class SraApiClient : IDisposable
                 acknowledge_api_cost = acknowledgeApiCost,
                 include_unreviewed = includeUnreviewed,
                 include_project_notes = includeProjectNotes,
+                include_paper_notes = includePaperNotes,
+                include_review_notes = includeReviewNotes,
                 focus_instruction = focusInstruction ?? "",
             },
             _jsonOptions,

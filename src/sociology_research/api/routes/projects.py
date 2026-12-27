@@ -204,6 +204,8 @@ def preview_project_synthesis(
         project_id,
         include_unreviewed=req.include_unreviewed,
         include_project_notes=req.include_project_notes,
+        include_paper_notes=req.include_paper_notes,
+        include_review_notes=req.include_review_notes,
         focus_instruction=req.focus_instruction,
     )
 
@@ -221,6 +223,8 @@ def run_project_synthesis(
         acknowledge_api_cost=payload.acknowledge_api_cost,
         include_unreviewed=payload.include_unreviewed,
         include_project_notes=payload.include_project_notes,
+        include_paper_notes=payload.include_paper_notes,
+        include_review_notes=payload.include_review_notes,
         focus_instruction=payload.focus_instruction,
     )
 

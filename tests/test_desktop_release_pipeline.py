@@ -27,8 +27,7 @@ def test_ci_compiles_supported_platforms_without_heavy_packer_on_every_push():
     assert "osx-x64" not in workflow
     assert "macos-26-intel" not in workflow
     assert "dotnet build" in workflow
-    assert "test_secure_distribution.py" in workflow
-    assert "test_crossplatform_desktop.py" in workflow
+    assert "python -m pytest -q tests" in map(str.strip, workflow.splitlines())
     assert "scripts/build_backend.py" not in workflow
 
 

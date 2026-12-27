@@ -141,4 +141,4 @@ def test_workflow_replaces_single_hdiutil_with_wrapper():
     assert "hdiutil create -volname" not in release  # old fragile inline pipeline must be gone
     assert release.index("scripts/check_release_safety.py artifact dist/SRA.app") < release.index("python scripts/create_macos_dmg.py")
     assert release.index("python scripts/create_macos_dmg.py") < release.index("python scripts/report_build_sizes.py")
-    assert "tests/test_macos_dmg_packaging.py" in ci
+    assert "python -m pytest -q tests" in map(str.strip, ci.splitlines())

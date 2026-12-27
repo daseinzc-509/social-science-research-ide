@@ -147,4 +147,4 @@ def test_workflows_prune_before_assembly_and_then_smoke():
     assert release.index("--output-dir dist/build-size-audit --apply") < release.index("package_app.py")
     assert release.index("--output-dir dist/build-size-audit --apply") < release.index("scripts/smoke_backend.py")
     assert "scripts/check_release_safety.py artifact" in release
-    assert "tests/test_release_pruning.py" in ci
+    assert "python -m pytest -q tests" in map(str.strip, ci.splitlines())

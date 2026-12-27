@@ -1581,7 +1581,7 @@
             </ScrollViewer>
           </Border>
 
-          <!-- D. 基于已审定证据矩阵的多文献综合工作区（Consensus / Conflict / Methodological Divergence / Gaps） -->
+          <!-- D. 基于证据矩阵的多文献综合工作区（Consensus / Conflict / Methodological Divergence / Gaps） -->
           <Border Classes="workspace-surface" Margin="12,12,12,14" IsVisible="{Binding ShowProjectSynthesisView}">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
               <StackPanel Margin="28,24,28,52" Spacing="18" MaxWidth="1020" HorizontalAlignment="Center">
@@ -1594,9 +1594,9 @@
                           <Border Background="{DynamicResource PurpleSoftBrush}" BorderBrush="{DynamicResource PurpleLineBrush}" BorderThickness="1" CornerRadius="999" Padding="8,2">
                             <TextBlock Text="AI_INFERRED_SYNTHESIS" Foreground="{DynamicResource PurpleInkBrush}" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.4" />
                           </Border>
-                          <TextBlock Text="基于已审定证据矩阵的多文献综合" Classes="section-title" VerticalAlignment="Center" />
+                          <TextBlock Text="基于证据矩阵的多文献综合" Classes="section-title" VerticalAlignment="Center" />
                         </WrapPanel>
-                        <TextBlock Text="优先采纳你的「人工修正（HUMAN_REVIEWED）」表述，自动剔除已标为「存疑驳回」的主张；外发前必经透明预检与双重确认，所有结论强制溯源至原论文 PDF 页码，以不可变快照独立归档。"
+                        <TextBlock Text="优先使用人工修正，跳过已驳回或缺少出处的主张。每条共识与冲突需要至少两篇论文的引用。请回查原文，核实结论。"
                                    Classes="muted" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
                       </StackPanel>
                       <Button Grid.Column="1" Content="预览并发起跨文献综合" Classes="primary"
@@ -1604,15 +1604,18 @@
                               Click="PreviewAndRunSynthesis_Click" />
                     </Grid>
 
-                    <!-- 可选参数：严格模式 / 附带专题笔记 / 聚焦指令 -->
-                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="16" VerticalAlignment="Center">
-                      <CheckBox Grid.Column="0" Content="仅纳入已人工确认 / 修正主张（严格模式）"
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16" VerticalAlignment="Center">
+                      <CheckBox Content="仅纳入已人工确认 / 修正主张（严格模式）"
                                 IsChecked="{Binding SynthesisOnlyReviewed, Mode=TwoWay}" FontSize="12" />
-                      <CheckBox Grid.Column="1" Content="附带专题研究笔记"
-                                IsChecked="{Binding SynthesisIncludeProjectNotes, Mode=TwoWay}" FontSize="12" />
-                      <TextBox Grid.Column="2" Text="{Binding SynthesisFocusInstruction, Mode=TwoWay}"
+                      <TextBox Grid.Column="1" Text="{Binding SynthesisFocusInstruction, Mode=TwoWay}"
                                PlaceholderText="可选：聚焦比较维度（如「重点比较城乡样本与因果识别策略分歧」）" />
                     </Grid>
+                    <WrapPanel ItemSpacing="16" VerticalAlignment="Center">
+                      <TextBlock Text="可选外发内容" Classes="eyebrow" VerticalAlignment="Center" />
+                      <CheckBox Content="专题笔记" IsChecked="{Binding SynthesisIncludeProjectNotes, Mode=TwoWay}" FontSize="12" />
+                      <CheckBox Content="论文归组备注" IsChecked="{Binding SynthesisIncludePaperNotes, Mode=TwoWay}" FontSize="12" />
+                      <CheckBox Content="主张审定备注" IsChecked="{Binding SynthesisIncludeReviewNotes, Mode=TwoWay}" FontSize="12" />
+                    </WrapPanel>
 
                     <!-- 执行中进度条与状态反馈 -->
                     <StackPanel Spacing="6" IsVisible="{Binding IsRunningSynthesis}">

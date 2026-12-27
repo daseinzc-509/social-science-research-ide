@@ -1,15 +1,19 @@
 """基于已审定 Evidence Matrix 的多文献综合（Milestone E · Literature Synthesis）全栈回归测试。"""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import pytest
 from fastapi.testclient import TestClient
 
 from sociology_research.api import create_app
 from sociology_research.models import (
+    ClaimAudit,
     ClaimType,
+    SemanticSupportStatus,
     EvidenceReference,
     ExtractedClaim,
     PaperCard,
@@ -28,6 +32,7 @@ from sociology_research.repository import ResearchRepository
 from sociology_research.services import create_application_services
 from sociology_research.services.project_synthesis import (
     ProjectSynthesisPayload,
+    ProjectSynthesisServiceError,
     SynthesisClaimRef,
     SynthesisPoint,
 )
@@ -267,6 +272,11 @@ def test_synthesis_run_enforces_consent_anti_hallucination_drift_and_archival(tm
         },
     )
 
+    # 合法共识需要两篇论文均有支持，第二篇使用原文语义审读。
+    card = repo.get_card("p-run-b")
+    card.claim_audits = [ClaimAudit(claim_id=cid_b1, semantic_support=SemanticSupportStatus.SUPPORTS)]
+    repo.save_card(card)
+
     preview = client.post(f"/api/v1/projects/{proj_id}/synthesis/preview", json={}).json()
     digest = preview["snapshot_digest"]
 
@@ -453,3 +463,140 @@ def test_desktop_project_synthesis_ui_contracts():
         "DeleteProjectSynthesisAsync",
     ):
         assert f"{method}(" in client_cs, f"SraApiClient 缺少 {method}"
+
+
+@pytest.fixture
+def synthesis_case(tmp_path):
+    repo = ResearchRepository(tmp_path / "research.sqlite3")
+    services = create_application_services(tmp_path, repo)
+    synth = services.project_synthesis
+    synth._configured_pro = _fake_pro_config
+    project = services.projects.create_project(name="可复核专题")["id"]
+    services.projects.create_project_note(project, note="专题私有文本")
+    refs = {}
+    for pid in ("paper-A", "paper-B"):
+        main, other, _ = _seed_paper(
+            repo, tmp_path, pid, title=pid, page=3, block_text="原文仅限本地。没有发现显著提升。",
+            finding_stmt="就业率显著提升。", second_finding_stmt="样本覆盖所有地区。",
+            ai_lim_stmt="研究范围有限。",
+        )
+        services.projects.upsert_project_paper(project, pid, project_note="归组私有文本")
+        refs[pid] = SynthesisClaimRef(paper_id=pid, claim_id=main)
+        if pid == "paper-A":
+            card = repo.get_card(pid)
+            card.claim_audits = [ClaimAudit(claim_id=main, semantic_support=SemanticSupportStatus.CONTRADICTS)]
+            card.basic_facts[1].verification = VerificationStatus.NO_SOURCE
+            card.basic_facts[1].evidence = []
+            repo.save_card(card)
+        else:
+            repo.upsert_claim_review(pid, main, user_status="corrected",
+                                     corrected_statement="效果不显著。", note="审定私有文本")
+            repo.upsert_claim_review(pid, other, user_status="rejected")
+    return repo, services, project, refs
+
+
+def _run_point(synth, project, section, refs, **options):
+    def runner(_plan, **_kwargs):
+        point = SynthesisPoint(title="比较", summary="待核对的模型判断。", supporting_claims=refs)
+        return ProjectSynthesisPayload(executive_summary="研究结果。", **{section: [point]})
+
+    preview = synth.preview_synthesis(project, **options)
+    return synth.run_synthesis(
+        project, expected_snapshot_digest=preview["snapshot_digest"], approve_external_send=True,
+        acknowledge_api_cost=True, synthesis_runner=runner, **options,
+    )
+
+
+@pytest.mark.parametrize("section", ["consensus", "conflicts"])
+@pytest.mark.parametrize("repeat", [1, 2])
+def test_single_paper_cannot_establish_consensus_or_conflict(synthesis_case, section, repeat):
+    _, services, project, refs = synthesis_case
+    synth = services.project_synthesis
+    with pytest.raises(ProjectSynthesisServiceError, match="两篇不同论文") as exc:
+        _run_point(synth, project, section, [refs["paper-B"]] * repeat)
+    assert exc.value.status_code == 502
+    assert synth.list_syntheses(project) == []
+
+
+def test_counterevidence_preserved_but_not_consensus_support(synthesis_case):
+    _, services, project, refs = synthesis_case
+    synth = services.project_synthesis
+    preview = synth.preview_synthesis(project)
+    assert preview["skipped_unsourced_count"] == 1
+    assert "样本覆盖所有地区" not in preview["outbound_payload"]
+    assert "原文仅限本地" not in preview["outbound_payload"]
+    papers = json.loads(preview["outbound_payload"])["papers"]
+    claim = next(p for p in papers if p["paper_id"] == "paper-A")["claims"][0]
+    assert claim["verification"] == "SUPPORTED"
+    assert claim["semantic_support"] == "CONTRADICTS"
+    assert not claim["consensus_eligible"]
+    with pytest.raises(ProjectSynthesisServiceError, match="支持不足"):
+        _run_point(synth, project, "consensus", list(refs.values()))
+    assert synth.list_syntheses(project) == []
+    result = _run_point(synth, project, "conflicts", list(refs.values()), include_review_notes=True)
+    saved = synth.get_synthesis(project, result["id"])
+    assert saved["synthesis"]["conflicts"][0]["supporting_claims"][0]["semantic_support"] == "CONTRADICTS"
+    assert "CONTRADICTS" in saved["markdown"]
+
+
+@pytest.mark.parametrize("change", ["audit", "quote", "notes"])
+def test_evidence_or_note_selection_drift_stops_before_request(synthesis_case, change):
+    repo, services, project, _ = synthesis_case
+    synth = services.project_synthesis
+    before = synth.preview_synthesis(project)
+    card = repo.get_card("paper-A")
+    if change == "audit":
+        card.claim_audits[0].semantic_support = SemanticSupportStatus.SUPPORTS
+    elif change == "quote":
+        card.basic_facts[0].evidence[0].quote = "同页变动后的引文"
+    repo.save_card(card)
+    opts = {"include_paper_notes": change == "notes"}
+    after = synth.preview_synthesis(project, **opts)
+    assert before["snapshot_digest"] != after["snapshot_digest"]
+    if change == "quote":
+        assert before["outbound_payload"] == after["outbound_payload"]
+    with pytest.raises(ProjectSynthesisServiceError) as error:
+        synth.run_synthesis(
+            project, expected_snapshot_digest=before["snapshot_digest"], approve_external_send=True,
+            acknowledge_api_cost=True, synthesis_runner=lambda *_a, **_kw: pytest.fail("不得发起模型请求"), **opts,
+        )
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("selected", [None, "project", "paper", "review"])
+def test_note_categories_opt_in_independently(synthesis_case, tmp_path, selected):
+    repo, services, project, _ = synthesis_case
+    client = TestClient(create_app(data_dir=tmp_path, repository=repo, services=services))
+    opts = {f"include_{selected}_notes": True} if selected else {}
+    response = client.post(f"/api/v1/projects/{project}/synthesis/preview", json=opts)
+    assert response.status_code == 200
+    body = response.json()
+    assert "效果不显著" in body["outbound_payload"]
+    assert body["skipped_unsourced_count"] == 1
+    for kind, marker, count in (("project", "专题", 1), ("paper", "归组", 2), ("review", "审定", 1)):
+        assert body[f"include_{kind}_notes"] is (selected == kind)
+        assert body[f"{kind}_note_count"] == (count if selected == kind else 0)
+        assert (marker + "私有文本" in body["outbound_payload"]) is (selected == kind)
+
+
+def test_uncited_summary_alone_is_not_archived(synthesis_case):
+    _, services, project, _ = synthesis_case
+    synth = services.project_synthesis
+    with pytest.raises(ProjectSynthesisServiceError, match="没有任何带引用的条目"):
+        synth.run_synthesis(
+            project, expected_snapshot_digest=synth.preview_synthesis(project)["snapshot_digest"],
+            approve_external_send=True, acknowledge_api_cost=True,
+            synthesis_runner=lambda *_a, **_kw: ProjectSynthesisPayload(executive_summary="无引文的共识。"),
+        )
+    assert synth.list_syntheses(project) == []
+
+
+def test_two_distinct_claims_from_one_paper_do_not_count_twice(synthesis_case):
+    _, services, project, refs = synthesis_case
+    synth = services.project_synthesis
+    preview = synth.preview_synthesis(project)
+    paper = next(p for p in json.loads(preview["outbound_payload"])["papers"] if p["paper_id"] == "paper-B")
+    other = next(c for c in paper["claims"] if c["claim_id"] != refs["paper-B"].claim_id)
+    pair = [refs["paper-B"], SynthesisClaimRef(paper_id="paper-B", claim_id=other["claim_id"])]
+    with pytest.raises(ProjectSynthesisServiceError, match="两篇不同论文"):
+        _run_point(synth, project, "conflicts", pair)
